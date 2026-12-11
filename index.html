@@ -698,9 +698,76 @@
             return new Blob([u8arr], { type: mime });
         }
 
+        // Membuat thumbnail gambar (poster) dari frame pertama video
+        function generateVideoThumbnail(videoSourceUrl) {
+            return new Promise((resolve) => {
+                try {
+                    const tempVideo = document.createElement('video');
+                    tempVideo.muted = true;
+                    tempVideo.playsInline = true;
+                    tempVideo.preload = 'metadata';
+                    tempVideo.src = videoSourceUrl;
+
+                    const cleanup = () => {
+                        tempVideo.removeAttribute('src');
+                        tempVideo.load();
+                    };
+
+                    const timeoutId = setTimeout(() => {
+                        cleanup();
+                        resolve(null);
+                    }, 4000);
+
+                    tempVideo.onloadeddata = () => {
+                        try {
+                            tempVideo.currentTime = Math.min(0.5, (tempVideo.duration || 1) * 0.1);
+                        } catch (_) {
+                            // Abaikan jika seek gagal, langsung ambil frame saat ini
+                        }
+                    };
+
+                    tempVideo.onseeked = () => {
+                        clearTimeout(timeoutId);
+                        try {
+                            if (tempVideo.videoWidth > 0 && tempVideo.videoHeight > 0) {
+                                const canvas = document.createElement('canvas');
+                                const maxW = 480;
+                                const scale = Math.min(1, maxW / tempVideo.videoWidth);
+                                canvas.width = Math.round(tempVideo.videoWidth * scale);
+                                canvas.height = Math.round(tempVideo.videoHeight * scale);
+                                const ctx = canvas.getContext('2d');
+                                ctx.drawImage(tempVideo, 0, 0, canvas.width, canvas.height);
+                                const posterDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+                                cleanup();
+                                resolve(posterDataUrl);
+                                return;
+                            }
+                        } catch (e) {
+                            console.warn('Gagal menangkap frame video:', e);
+                        }
+                        cleanup();
+                        resolve(null);
+                    };
+
+                    tempVideo.onerror = () => {
+                        clearTimeout(timeoutId);
+                        cleanup();
+                        resolve(null);
+                    };
+                } catch (_) {
+                    resolve(null);
+                }
+            });
+        }
+
         async function readFileForCloudSync(file, type) {
             const MAX_CLOUD_FILE_BYTES = 100 * 1024 * 1024; // 100 MB
             const objectUrl = URL.createObjectURL(file);
+            let videoPosterUrl = null;
+
+            if (type === 'video') {
+                videoPosterUrl = await generateVideoThumbnail(objectUrl);
+            }
 
             try {
                 if (type === 'doc' && file.size <= 500 * 1024 && (file.type.startsWith('text/') || file.name.endsWith('.txt') || file.name.endsWith('.md') || file.name.endsWith('.json'))) {
@@ -719,7 +786,7 @@
                     const dataUrl = await readFileAsDataURL(file);
                     if (dataUrl.length <= CHUNK_SIZE_CHARS) {
                         return {
-                            imageUrl: type === 'image' ? dataUrl : null,
+                            imageUrl: type === 'image' ? dataUrl : (type === 'video' ? videoPosterUrl : null),
                             fileDataUrl: dataUrl,
                             contentText: null,
                             chunks: [],
@@ -733,7 +800,7 @@
                         chunks.push(dataUrl.slice(i, i + CHUNK_SIZE_CHARS));
                     }
                     return {
-                        imageUrl: type === 'image' ? objectUrl : null,
+                        imageUrl: type === 'image' ? objectUrl : (type === 'video' ? videoPosterUrl : null),
                         fileDataUrl: objectUrl,
                         contentText: null,
                         chunks: chunks,
@@ -746,7 +813,7 @@
             }
 
             return {
-                imageUrl: type === 'image' ? objectUrl : null,
+                imageUrl: type === 'image' ? objectUrl : (type === 'video' ? videoPosterUrl : null),
                 fileDataUrl: objectUrl,
                 contentText: null,
                 chunks: [],
@@ -1302,6 +1369,13 @@
                             ? `<img src="${thumbUrl}" alt="${escapeHtml(file.name)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">`
                             : `<div class="w-14 h-14 rounded-2xl ${style.bg} ${style.text} flex items-center justify-center"><i data-lucide="${style.icon}" class="w-7 h-7"></i></div>`
                         }
+                        ${file.type === 'video' ? `
+                            <span class="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/30 transition pointer-events-none">
+                                <span class="w-10 h-10 rounded-full bg-white/90 text-slate-900 flex items-center justify-center shadow-md">
+                                    <i data-lucide="play" class="w-4 h-4 fill-slate-900 ml-0.5"></i>
+                                </span>
+                            </span>
+                        ` : ''}
                         ${file.starred ? `<span class="absolute top-2.5 left-2.5 bg-white/90 backdrop-blur-xs p-1 rounded-lg shadow-2xs"><i data-lucide="star" class="w-3.5 h-3.5 text-amber-400 fill-amber-400"></i></span>` : ''}
                     </div>
                     <div class="p-3 flex items-center justify-between gap-2">
@@ -1489,7 +1563,51 @@
             if (item.type === 'image' && fullUrl) {
                 bodyEl.innerHTML = `<img src="${fullUrl}" alt="${escapeHtml(item.name)}" class="max-w-full max-h-[65vh] rounded-2xl shadow-md object-contain">`;
             } else if (item.type === 'video' && fullUrl) {
-                bodyEl.innerHTML = `<video src="${fullUrl}" controls autoplay playsinline class="max-w-full max-h-[65vh] rounded-2xl shadow-lg bg-black"></video>`;
+                // Konversi Data URL ke Blob URL agar pemutar video browser menampilkan frame pertama dengan lancar
+                let playableVideoUrl = fullUrl;
+                if (fullUrl.startsWith('data:')) {
+                    try {
+                        const blob = dataUrlToBlob(fullUrl);
+                        playableVideoUrl = URL.createObjectURL(blob);
+                    } catch (e) {
+                        console.warn('Blob conversion fallback:', e);
+                    }
+                }
+
+                const cached = localFileCache.get(item.id);
+                const posterAttr = (cached && cached.imageUrl) || item.imageUrl ? `poster="${(cached && cached.imageUrl) || item.imageUrl}"` : '';
+
+                bodyEl.innerHTML = `
+                    <div id="videoPreviewWrapper" class="w-full flex flex-col items-center justify-center gap-3">
+                        <video id="activePreviewVideo" src="${playableVideoUrl}" ${posterAttr} controls autoplay muted playsinline preload="auto" class="w-full max-w-2xl max-h-[62vh] min-h-[240px] rounded-2xl shadow-lg bg-slate-900 object-contain"></video>
+                        <div id="videoCodecNotice" class="hidden max-w-md text-center bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-xs text-amber-900">
+                            <p class="font-semibold mb-1">Format video (${escapeHtml(item.name)}) tidak menampilkan gambar di browser ini</p>
+                            <p class="text-[11px] text-amber-800 mb-2.5">File <b>.MOV / HEVC (iPhone)</b> sering kali hanya memutar suara di browser Chrome/Windows. Silakan unduh untuk memutarnya di pemutar media perangkat Anda.</p>
+                            <button onclick="downloadItem('${item.id}')" class="px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl inline-flex items-center gap-1.5 transition">
+                                <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                                <span>Unduh Video (${formatBytes(item.sizeBytes)})</span>
+                            </button>
+                        </div>
+                    </div>
+                `;
+
+                const videoEl = document.getElementById('activePreviewVideo');
+                const codecNotice = document.getElementById('videoCodecNotice');
+                if (videoEl) {
+                    const checkVideoTrack = () => {
+                        if (videoEl.readyState >= 1 && videoEl.videoWidth === 0) {
+                            codecNotice.classList.remove('hidden');
+                            initIcons();
+                        }
+                    };
+                    videoEl.addEventListener('loadedmetadata', checkVideoTrack);
+                    videoEl.addEventListener('loadeddata', checkVideoTrack);
+                    videoEl.addEventListener('error', () => {
+                        codecNotice.classList.remove('hidden');
+                        initIcons();
+                    });
+                    setTimeout(checkVideoTrack, 1200);
+                }
             } else if (item.type === 'audio' && fullUrl) {
                 bodyEl.innerHTML = `
                     <div class="w-full max-w-md bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col items-center gap-4">
@@ -1793,7 +1911,7 @@
                     starred: false,
                     trashed: false,
                     updatedAt: Date.now(),
-                    imageUrl: (!previewData.isChunked && previewData.imageUrl && previewData.imageUrl.startsWith('data:')) ? previewData.imageUrl : null,
+                    imageUrl: (previewData.imageUrl && previewData.imageUrl.startsWith('data:')) ? previewData.imageUrl : null,
                     fileDataUrl: (!previewData.isChunked && previewData.fileDataUrl && previewData.fileDataUrl.startsWith('data:')) ? previewData.fileDataUrl : null,
                     contentText: previewData.contentText || null,
                     isChunked: previewData.isChunked,
