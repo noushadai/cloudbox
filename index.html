@@ -1,0 +1,1692 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CloudBox - Penyimpanan Cloud</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            user-select: none;
+        }
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        .drag-active {
+            border-color: #3b82f6 !important;
+            background-color: rgba(239, 246, 255, 0.9) !important;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
+
+    <!-- Header Atas -->
+    <header class="h-16 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-4 shrink-0 z-20">
+        <!-- Logo & Menu Mobile -->
+        <div class="flex items-center gap-3 min-w-[180px]">
+            <button id="mobileMenuBtn" class="lg:hidden p-2 rounded-xl hover:bg-slate-100 text-slate-600 transition">
+                <i data-lucide="menu" class="w-5 h-5"></i>
+            </button>
+            <div onclick="navigateTo('drive', null)" class="flex items-center gap-2.5 cursor-pointer group">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white shadow-sm group-hover:scale-105 transition">
+                    <i data-lucide="cloud" class="w-5 h-5"></i>
+                </div>
+                <span class="font-bold text-xl tracking-tight text-slate-800">Cloud<span class="text-blue-600">Box</span></span>
+            </div>
+        </div>
+
+        <!-- Kolom Pencarian -->
+        <div class="flex-1 max-w-2xl">
+            <div class="relative flex items-center">
+                <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"></i>
+                <input 
+                    type="text" 
+                    id="searchInput" 
+                    placeholder="Telusuri di CloudBox..." 
+                    class="w-full bg-slate-100 hover:bg-slate-200/70 focus:bg-white text-sm text-slate-800 placeholder-slate-400 pl-10 pr-10 py-2.5 rounded-full border border-transparent focus:border-blue-400 focus:ring-2 focus:ring-blue-100 outline-none transition"
+                >
+                <button id="clearSearchBtn" class="hidden absolute right-3 p-1 text-slate-400 hover:text-slate-600 rounded-full">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- Aksi Kanan (Status Cloud, Toggle View & Profil) -->
+        <div class="flex items-center gap-2">
+            <!-- Status Sinkronisasi Cloud -->
+            <div id="syncStatusBadge" title="Sinkronisasi aktif antar perangkat" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-medium border border-emerald-200">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span>Cloud Sinkron</span>
+            </div>
+
+            <!-- Toggle Grid / List -->
+            <div class="bg-slate-100 p-1 rounded-xl flex items-center border border-slate-200/60">
+                <button id="viewGridBtn" onclick="setViewMode('grid')" title="Tampilan Kotak" class="p-1.5 rounded-lg bg-white text-blue-600 shadow-sm transition">
+                    <i data-lucide="layout-grid" class="w-4 h-4"></i>
+                </button>
+                <button id="viewListBtn" onclick="setViewMode('list')" title="Tampilan Daftar" class="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition">
+                    <i data-lucide="list" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <!-- Profil Pengguna -->
+            <div class="relative">
+                <button id="profileBtn" class="w-9 h-9 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 text-white font-semibold text-sm flex items-center justify-center shadow-sm hover:ring-2 hover:ring-offset-2 hover:ring-blue-500 transition">
+                    CB
+                </button>
+                <!-- Popover Profil -->
+                <div id="profilePopover" class="hidden absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50">
+                    <div class="flex items-center gap-3 pb-3 border-b border-slate-100">
+                        <div class="w-11 h-11 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 text-white font-bold flex items-center justify-center text-base shrink-0">
+                            CB
+                        </div>
+                        <div class="overflow-hidden">
+                            <p class="font-semibold text-sm text-slate-800 truncate">Akun CloudBox Pro</p>
+                            <p id="syncUserInfo" class="text-xs text-slate-500 truncate">Sinkronisasi Lintas Perangkat</p>
+                        </div>
+                    </div>
+                    <div class="pt-3 space-y-2 text-xs text-slate-600">
+                        <div class="flex justify-between">
+                            <span>Status Sinkronisasi:</span>
+                            <span id="syncDetailText" class="font-medium text-emerald-600">Aktif (Real-time)</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span>Kapasitas Cloud:</span>
+                            <span class="font-medium text-slate-800">1 TB (1.024 GB)</span>
+                        </div>
+                        <p class="text-[11px] text-slate-400 leading-relaxed pt-1">
+                            File dan folder yang diunggah di laptop otomatis muncul di handphone saat membuka aplikasi ini.
+                        </p>
+                    </div>
+                    <div class="pt-3 mt-2 border-t border-slate-100">
+                        <button onclick="showToast('Penyimpanan CloudBox Anda memiliki kapasitas penuh 1 TB!')" class="w-full py-2 text-xs font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition">
+                            Paket Aktif: 1 TB Pro
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Kontainer Utama -->
+    <div class="flex-1 flex overflow-hidden relative">
+        
+        <!-- Backdrop Sidebar Mobile -->
+        <div id="sidebarBackdrop" class="hidden fixed inset-0 bg-slate-900/40 z-30 lg:hidden"></div>
+
+        <!-- Sidebar Kiri -->
+        <aside id="sidebar" class="fixed lg:static inset-y-0 left-0 w-64 bg-white border-r border-slate-200 flex flex-col justify-between p-4 z-40 transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-in-out">
+            <div>
+                <!-- Tombol + Baru -->
+                <div class="relative mb-5">
+                    <button id="newBtn" class="w-full flex items-center justify-center gap-2.5 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-medium py-3 px-4 rounded-2xl shadow-md shadow-blue-600/20 transition cursor-pointer">
+                        <i data-lucide="plus" class="w-5 h-5"></i>
+                        <span>Baru</span>
+                    </button>
+
+                    <!-- Dropdown Menu "+ Baru" -->
+                    <div id="newDropdown" class="hidden absolute left-0 right-0 mt-2 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-50">
+                        <button onclick="openNewFolderModal()" class="w-full px-4 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-3 transition">
+                            <i data-lucide="folder-plus" class="w-4 h-4 text-blue-600"></i>
+                            <span>Folder baru</span>
+                        </button>
+                        <div class="my-1 border-t border-slate-100"></div>
+                        <button onclick="triggerFileUpload()" class="w-full px-4 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-3 transition">
+                            <i data-lucide="file-up" class="w-4 h-4 text-emerald-600"></i>
+                            <span>Upload file / video</span>
+                        </button>
+                        <button onclick="openQuickNoteModal()" class="w-full px-4 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-3 transition">
+                            <i data-lucide="file-text" class="w-4 h-4 text-amber-500"></i>
+                            <span>Buat catatan teks</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Input File Tersembunyi -->
+                <input type="file" id="fileUploadInput" multiple class="hidden">
+
+                <!-- Menu Navigasi -->
+                <nav class="space-y-1">
+                    <button id="nav-drive" onclick="navigateTo('drive', null)" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium bg-blue-50 text-blue-700 transition">
+                        <i data-lucide="hard-drive" class="w-4 h-4"></i>
+                        <span>Drive Saya</span>
+                    </button>
+                    <button id="nav-recent" onclick="navigateTo('recent', null)" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition">
+                        <i data-lucide="clock" class="w-4 h-4"></i>
+                        <span>Terbaru</span>
+                    </button>
+                    <button id="nav-starred" onclick="navigateTo('starred', null)" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition">
+                        <i data-lucide="star" class="w-4 h-4"></i>
+                        <span>Berbintang</span>
+                    </button>
+                    <button id="nav-trash" onclick="navigateTo('trash', null)" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition">
+                        <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        <span>Sampah</span>
+                    </button>
+                </nav>
+            </div>
+
+            <!-- Indikator Penyimpanan -->
+            <div class="pt-4 border-t border-slate-100">
+                <div class="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/60">
+                    <div class="flex items-center gap-2 text-slate-700 font-medium text-xs mb-2">
+                        <i data-lucide="database" class="w-4 h-4 text-blue-600"></i>
+                        <span>Penyimpanan Cloud</span>
+                    </div>
+                    <div class="w-full bg-slate-200 rounded-full h-1.5 mb-2 overflow-hidden">
+                        <div id="storageProgressBar" class="bg-blue-600 h-1.5 rounded-full transition-all duration-300" style="width: 1%"></div>
+                    </div>
+                    <p id="storageText" class="text-xs text-slate-600">Terpakai 0 MB dari 1 TB</p>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Area Workspace Utama -->
+        <main id="workspaceArea" class="flex-1 flex flex-col bg-slate-50/70 overflow-hidden relative">
+            
+            <!-- Overlay Drag & Drop -->
+            <div id="dropOverlay" class="hidden absolute inset-3 border-2 border-dashed border-blue-500 bg-blue-50/90 backdrop-blur-xs rounded-3xl z-30 flex flex-col items-center justify-center pointer-events-none">
+                <div class="w-16 h-16 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center mb-3 animate-bounce">
+                    <i data-lucide="upload-cloud" class="w-8 h-8"></i>
+                </div>
+                <p class="text-lg font-semibold text-blue-900">Lepaskan file atau video untuk mengunggah</p>
+                <p class="text-sm text-blue-600 mt-1">Otomatis tersinkronisasi ke semua perangkat Anda</p>
+            </div>
+
+            <!-- Toolbar Sub-header (Breadcrumb & Aksi Kontekstual) -->
+            <div class="px-6 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 bg-white/60 backdrop-blur-xs shrink-0">
+                <!-- Breadcrumb -->
+                <div id="breadcrumbContainer" class="flex items-center flex-wrap gap-1.5 text-sm font-medium text-slate-700">
+                    <!-- Diisi oleh JS -->
+                </div>
+
+                <!-- Tombol Aksi Kanan Sub-header -->
+                <div class="flex items-center gap-2">
+                    <button id="emptyTrashBtn" onclick="confirmEmptyTrash()" class="hidden px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 transition flex items-center gap-1.5">
+                        <i data-lucide="trash" class="w-3.5 h-3.5"></i>
+                        <span>Kosongkan Sampah</span>
+                    </button>
+                    <select id="sortSelect" onchange="renderContent()" class="text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-xl px-3 py-1.5 outline-none focus:border-blue-400 cursor-pointer">
+                        <option value="name-asc">Nama (A - Z)</option>
+                        <option value="name-desc">Nama (Z - A)</option>
+                        <option value="date-desc">Terbaru diubah</option>
+                        <option value="size-desc">Ukuran terbesar</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Banner Info Sampah -->
+            <div id="trashBanner" class="hidden mx-6 mt-4 px-4 py-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-between text-xs text-amber-800">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="info" class="w-4 h-4 text-amber-600 shrink-0"></i>
+                    <span>Item di sampah dapat dipulihkan kapan saja atau dihapus secara permanen.</span>
+                </div>
+            </div>
+
+            <!-- Konten Scrollable (Folder & File) -->
+            <div id="contentScrollArea" class="flex-1 overflow-y-auto p-6 space-y-6">
+                <!-- Diisi secara dinamis oleh JS -->
+            </div>
+        </main>
+    </div>
+
+    <!-- Menu Opsi Item (Klik Kanan / Titik Tiga) -->
+    <div id="itemContextMenu" class="hidden fixed w-52 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-50 text-sm text-slate-700">
+        <!-- Diisi secara dinamis oleh JS -->
+    </div>
+
+    <!-- Modal Buat Folder / Rename -->
+    <div id="inputModal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md p-6 transform transition-all">
+            <div class="flex items-center justify-between mb-4">
+                <h3 id="inputModalTitle" class="text-lg font-bold text-slate-800">Folder Baru</h3>
+                <button onclick="closeInputModal()" class="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <input 
+                type="text" 
+                id="inputModalField" 
+                class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none text-sm text-slate-800 mb-5"
+                placeholder="Masukkan nama..."
+            >
+            <div class="flex justify-end gap-2.5">
+                <button onclick="closeInputModal()" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition">Batal</button>
+                <button id="inputModalConfirmBtn" class="px-5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-sm transition">Simpan</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Catatan Cepat -->
+    <div id="noteModal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg p-6">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-lg font-bold text-slate-800">Buat Catatan Teks</h3>
+                <button onclick="closeNoteModal()" class="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="space-y-3 mb-5">
+                <input type="text" id="noteTitleInput" placeholder="Judul file (contoh: Catatan_Rapat.txt)" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 outline-none text-sm">
+                <textarea id="noteContentInput" rows="5" placeholder="Tulis isi dokumen di sini..." class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 outline-none text-sm resize-none"></textarea>
+            </div>
+            <div class="flex justify-end gap-2.5">
+                <button onclick="closeNoteModal()" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition">Batal</button>
+                <button onclick="saveQuickNote()" class="px-5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-sm transition">Simpan ke Drive</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Pratinjau File -->
+    <div id="previewModal" class="hidden fixed inset-0 bg-slate-900/75 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden flex flex-col max-h-[90vh]">
+            <!-- Header Preview -->
+            <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <div class="flex items-center gap-3 overflow-hidden">
+                    <div id="previewHeaderIcon" class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"></div>
+                    <div class="overflow-hidden">
+                        <h3 id="previewTitle" class="font-semibold text-slate-800 text-sm truncate">Nama File</h3>
+                        <p id="previewMeta" class="text-xs text-slate-500">Ukuran • Tanggal</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="previewDownloadBtn" class="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl flex items-center gap-1.5 transition cursor-pointer">
+                        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                        <span>Unduh</span>
+                    </button>
+                    <button onclick="closePreviewModal()" class="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 rounded-xl transition cursor-pointer">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            </div>
+            <!-- Isi Preview -->
+            <div id="previewBody" class="flex-1 overflow-auto p-6 bg-slate-100/80 flex items-center justify-center min-h-[300px]">
+                <!-- Diisi secara dinamis -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Konfirmasi Kustom (Pengganti confirm()) -->
+    <div id="confirmModal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-sm p-6">
+            <div class="w-12 h-12 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mb-4">
+                <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+            </div>
+            <h3 id="confirmTitle" class="text-lg font-bold text-slate-800 mb-1">Hapus Permanen?</h3>
+            <p id="confirmMessage" class="text-sm text-slate-600 mb-6">Tindakan ini tidak dapat dibatalkan.</p>
+            <div class="flex justify-end gap-2.5">
+                <button onclick="closeConfirmModal()" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition">Batal</button>
+                <button id="confirmActionBtn" class="px-5 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm transition">Hapus</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notifikasi -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Konfigurasi Cloud Sync ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'cloudbox-default-app';
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let itemsCollectionRef = null;
+        let isCloudReady = false;
+
+        // Ukuran maksimal per potongan data di Firestore (~700KB aman di bawah batas 1MB)
+        const CHUNK_SIZE_CHARS = 700000;
+
+        // --- Data Awal Default (Di-seed jika cloud masih kosong) ---
+        const initialSeedItems = [
+            { id: 'f1', name: 'Dokumen Kerja', type: 'folder', parentId: null, sizeBytes: 0, starred: true, trashed: false, updatedAt: Date.now() - 86400000 * 3 },
+            { id: 'f2', name: 'Foto & Media', type: 'folder', parentId: null, sizeBytes: 0, starred: false, trashed: false, updatedAt: Date.now() - 86400000 * 5 },
+            { id: 'f3', name: 'Arsip Proyek', type: 'folder', parentId: null, sizeBytes: 0, starred: false, trashed: false, updatedAt: Date.now() - 86400000 * 10 },
+            { id: 'f4', name: 'Desain UI', type: 'folder', parentId: 'f1', sizeBytes: 0, starred: false, trashed: false, updatedAt: Date.now() - 86400000 * 2 },
+            { id: 'file1', name: 'Proposal_Bisnis_2026.pdf', type: 'pdf', parentId: null, sizeBytes: 2450000, starred: true, trashed: false, updatedAt: Date.now() - 3600000 * 5, contentText: 'Ringkasan Eksekutif Proposal Bisnis CloudBox 2026.\n\n1. Latar Belakang\n2. Strategi Pengembangan\n3. Estimasi Anggaran & Proyeksi Pertumbuhan.' },
+            { id: 'file2', name: 'Laporan_Keuangan_Q1.xlsx', type: 'sheet', parentId: null, sizeBytes: 840000, starred: false, trashed: false, updatedAt: Date.now() - 86400000 * 1, contentText: 'Bulan | Pemasukan | Pengeluaran | Laba Bersih\nJanuari | Rp 45.000.000 | Rp 20.000.000 | Rp 25.000.000\nFebruari | Rp 52.000.000 | Rp 22.500.000 | Rp 29.500.000\nMaret | Rp 61.000.000 | Rp 24.000.000 | Rp 37.000.000' },
+            { id: 'file3', name: 'Pemandangan_Gunung.jpg', type: 'image', parentId: 'f2', sizeBytes: 3120000, starred: true, trashed: false, updatedAt: Date.now() - 86400000 * 4, imageUrl: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=900&q=80' },
+            { id: 'file4', name: 'Catatan_Rapat_Tim.txt', type: 'doc', parentId: 'f1', sizeBytes: 14200, starred: false, trashed: false, updatedAt: Date.now() - 7200000, contentText: 'Hasil Rapat Mingguan Tim Produk:\n- Finalisasi antarmuka pengguna (UI)\n- Pengujian fitur unggah drag-and-drop\n- Persiapan rilis versi beta minggu depan.' },
+            { id: 'file5', name: 'Backup_Assets_Lama.zip', type: 'zip', parentId: null, sizeBytes: 15800000, starred: false, trashed: true, updatedAt: Date.now() - 86400000 * 12 }
+        ];
+
+        // --- State Aplikasi ---
+        let items = [...initialSeedItems];
+        // Cache memori lokal untuk menyimpan Data URL / Object URL sesi saat ini
+        const localFileCache = new Map();
+
+        let currentNav = 'drive'; // 'drive', 'recent', 'starred', 'trash'
+        let currentFolderId = null;
+        let viewMode = 'grid'; // 'grid', 'list'
+        let searchQuery = '';
+        let activeContextItemId = null;
+
+        // --- Inisialisasi Ikon & UI ---
+        function initIcons() {
+            if (window.lucide) {
+                lucide.createIcons();
+            }
+        }
+
+        // --- Inisialisasi Sinkronisasi Cloud Lintas Perangkat ---
+        async function initCloudSync() {
+            const badge = document.getElementById('syncStatusBadge');
+            const detailText = document.getElementById('syncDetailText');
+
+            try {
+                if (typeof __firebase_config === 'undefined') {
+                    throw new Error('Konfigurasi cloud tidak tersedia');
+                }
+
+                const firebaseConfig = JSON.parse(__firebase_config);
+                const app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                // Autentikasi sebelum mengakses database
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                currentUser = auth.currentUser;
+                if (!currentUser) return;
+
+                isCloudReady = true;
+                itemsCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_items');
+                const metaDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'cloudbox_meta', 'init_flag');
+
+                // Cek apakah penyimpanan cloud baru pertama kali digunakan
+                const metaSnap = await getDoc(metaDocRef);
+                if (!metaSnap.exists()) {
+                    await setDoc(metaDocRef, { initialized: true, createdAt: Date.now() });
+                    for (const seed of initialSeedItems) {
+                        await setDoc(doc(itemsCollectionRef, seed.id), seed);
+                    }
+                }
+
+                // Dengarkan perubahan real-time dari semua perangkat (laptop, HP, tablet)
+                onSnapshot(itemsCollectionRef, (snapshot) => {
+                    const cloudItems = [];
+                    snapshot.forEach((docSnap) => {
+                        const data = docSnap.data();
+                        const cached = localFileCache.get(data.id);
+                        if (cached) {
+                            if (!data.fileDataUrl && cached.fileDataUrl) data.fileDataUrl = cached.fileDataUrl;
+                            if (!data.imageUrl && cached.imageUrl) data.imageUrl = cached.imageUrl;
+                        }
+                        cloudItems.push(data);
+                    });
+                    items = cloudItems;
+                    renderContent();
+                }, (error) => {
+                    console.error('Error sinkronisasi:', error);
+                    if (detailText) {
+                        detailText.textContent = 'Mode Lokal';
+                        detailText.className = 'font-medium text-amber-600';
+                    }
+                });
+
+                if (badge) {
+                    badge.classList.remove('hidden');
+                    badge.classList.add('flex');
+                }
+                if (detailText) {
+                    detailText.textContent = 'Terhubung (Lintas Perangkat)';
+                    detailText.className = 'font-medium text-emerald-600';
+                }
+            } catch (err) {
+                console.warn('Berjalan dalam mode sesi lokal:', err);
+                if (detailText) {
+                    detailText.textContent = 'Sesi Lokal';
+                    detailText.className = 'font-medium text-slate-600';
+                }
+            }
+        }
+
+        // --- Helper Format & Tipe File ---
+        function formatBytes(bytes) {
+            if (!bytes || bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function formatDate(timestamp) {
+            const date = new Date(timestamp);
+            return date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+        }
+
+        function detectFileType(fileName, mimeType = '') {
+            const ext = fileName.split('.').pop().toLowerCase();
+            if (mimeType.startsWith('image/') || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(ext)) return 'image';
+            if (mimeType.startsWith('video/') || ['mp4', 'mkv', 'mov', 'avi', 'webm'].includes(ext)) return 'video';
+            if (mimeType.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a'].includes(ext)) return 'audio';
+            if (ext === 'pdf') return 'pdf';
+            if (['xls', 'xlsx', 'csv'].includes(ext)) return 'sheet';
+            if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return 'zip';
+            return 'doc';
+        }
+
+        function getTypeStyle(type) {
+            switch (type) {
+                case 'folder':
+                    return { icon: 'folder', bg: 'bg-blue-50', text: 'text-blue-600', label: 'Folder' };
+                case 'image':
+                    return { icon: 'image', bg: 'bg-purple-50', text: 'text-purple-600', label: 'Gambar' };
+                case 'video':
+                    return { icon: 'video', bg: 'bg-rose-50', text: 'text-rose-600', label: 'Video' };
+                case 'audio':
+                    return { icon: 'music', bg: 'bg-pink-50', text: 'text-pink-600', label: 'Audio' };
+                case 'pdf':
+                    return { icon: 'file-text', bg: 'bg-red-50', text: 'text-red-600', label: 'PDF' };
+                case 'sheet':
+                    return { icon: 'table', bg: 'bg-emerald-50', text: 'text-emerald-600', label: 'Spreadsheet' };
+                case 'zip':
+                    return { icon: 'archive', bg: 'bg-amber-50', text: 'text-amber-600', label: 'Arsip ZIP' };
+                default:
+                    return { icon: 'file', bg: 'bg-sky-50', text: 'text-sky-600', label: 'Dokumen' };
+            }
+        }
+
+        // --- Konversi Data URL ke Blob (Aman untuk Video & File Besar) ---
+        function dataUrlToBlob(dataUrl) {
+            const parts = dataUrl.split(',');
+            const mimeMatch = parts[0].match(/:(.*?);/);
+            const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+            const bstr = atob(parts[1]);
+            let n = bstr.length;
+            const u8arr = new Uint8Array(n);
+            while (n--) {
+                u8arr[n] = bstr.charCodeAt(n);
+            }
+            return new Blob([u8arr], { type: mime });
+        }
+
+        // --- Helper untuk membaca & memecah file (termasuk video) agar bisa disinkronkan & diunduh lintas perangkat ---
+        function readFileAsDataURL(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => resolve(e.target.result);
+                reader.onerror = (e) => reject(e);
+                reader.readAsDataURL(file);
+            });
+        }
+
+        function readFileAsText(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => resolve(e.target.result);
+                reader.onerror = (e) => reject(e);
+                reader.readAsText(file);
+            });
+        }
+
+        async function readFileForCloudSync(file, type) {
+            // Batas aman penyimpanan chunk cloud ditingkatkan menjadi 100MB per file untuk video & foto besar
+            const MAX_CLOUD_FILE_BYTES = 100 * 1024 * 1024;
+            const objectUrl = URL.createObjectURL(file);
+
+            try {
+                if (type === 'doc' && file.size <= 500 * 1024 && (file.type.startsWith('text/') || file.name.endsWith('.txt') || file.name.endsWith('.md') || file.name.endsWith('.json'))) {
+                    const text = await readFileAsText(file);
+                    return {
+                        imageUrl: null,
+                        fileDataUrl: objectUrl,
+                        contentText: text,
+                        chunks: [],
+                        isCloudStored: true,
+                        isChunked: false
+                    };
+                }
+
+                if (file.size <= MAX_CLOUD_FILE_BYTES) {
+                    const dataUrl = await readFileAsDataURL(file);
+                    // Jika <= 700KB, simpan langsung dalam 1 dokumen
+                    if (dataUrl.length <= CHUNK_SIZE_CHARS) {
+                        return {
+                            imageUrl: type === 'image' ? dataUrl : null,
+                            fileDataUrl: dataUrl,
+                            contentText: null,
+                            chunks: [],
+                            isCloudStored: true,
+                            isChunked: false
+                        };
+                    }
+
+                    // Jika > 700KB (misal video MP4/WebM atau foto RAW/HD), pecah menjadi beberapa bagian (chunks)
+                    const chunks = [];
+                    for (let i = 0; i < dataUrl.length; i += CHUNK_SIZE_CHARS) {
+                        chunks.push(dataUrl.slice(i, i + CHUNK_SIZE_CHARS));
+                    }
+
+                    return {
+                        imageUrl: type === 'image' ? objectUrl : null,
+                        fileDataUrl: objectUrl,
+                        contentText: null,
+                        chunks: chunks,
+                        isCloudStored: true,
+                        isChunked: true
+                    };
+                }
+            } catch (err) {
+                console.error('Gagal membaca file untuk sinkronisasi:', err);
+            }
+
+            // Fallback untuk file sangat besar (>100MB): tetap bisa diputar & diunduh penuh di sesi perangkat ini
+            return {
+                imageUrl: type === 'image' ? objectUrl : null,
+                fileDataUrl: objectUrl,
+                contentText: null,
+                chunks: [],
+                isCloudStored: false,
+                isChunked: false
+            };
+        }
+
+        // Mengambil dan menggabungkan kembali potongan file (seperti video) dari cloud
+        async function resolveFullFileDataUrl(item) {
+            if (item.fileDataUrl && (item.fileDataUrl.startsWith('data:') || item.fileDataUrl.startsWith('blob:'))) {
+                return item.fileDataUrl;
+            }
+            if (item.imageUrl && (item.imageUrl.startsWith('data:') || item.imageUrl.startsWith('blob:'))) {
+                return item.imageUrl;
+            }
+            const cached = localFileCache.get(item.id);
+            if (cached && cached.fileDataUrl) {
+                return cached.fileDataUrl;
+            }
+
+            if (item.isChunked && item.chunkCount > 0 && isCloudReady) {
+                try {
+                    const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
+                    const chunkPromises = [];
+                    for (let idx = 0; idx < item.chunkCount; idx++) {
+                        chunkPromises.push(getDoc(doc(chunksCol, `${item.id}_chunk_${idx}`)));
+                    }
+                    const chunkSnaps = await Promise.all(chunkPromises);
+                    const sortedChunks = [];
+                    for (let i = 0; i < chunkSnaps.length; i++) {
+                        if (chunkSnaps[i].exists()) {
+                            sortedChunks.push(chunkSnaps[i].data().data);
+                        }
+                    }
+
+                    if (sortedChunks.length === item.chunkCount) {
+                        const fullDataUrl = sortedChunks.join('');
+                        const blob = dataUrlToBlob(fullDataUrl);
+                        const blobUrl = URL.createObjectURL(blob);
+                        localFileCache.set(item.id, {
+                            fileDataUrl: blobUrl,
+                            imageUrl: item.type === 'image' ? blobUrl : null
+                        });
+                        item.fileDataUrl = blobUrl;
+                        if (item.type === 'image') item.imageUrl = blobUrl;
+                        return blobUrl;
+                    }
+                } catch (err) {
+                    console.error('Gagal menggabungkan potongan file:', err);
+                }
+            }
+            return null;
+        }
+
+        // --- Navigasi & Breadcrumb ---
+        window.navigateTo = function(nav, folderId = null) {
+            currentNav = nav;
+            currentFolderId = folderId;
+            searchQuery = '';
+            const searchInput = document.getElementById('searchInput');
+            if (searchInput) searchInput.value = '';
+            document.getElementById('clearSearchBtn').classList.add('hidden');
+
+            document.querySelectorAll('.nav-item').forEach(btn => {
+                btn.classList.remove('bg-blue-50', 'text-blue-700');
+                btn.classList.add('text-slate-600', 'hover:bg-slate-100');
+            });
+            const activeBtn = document.getElementById(`nav-${nav}`);
+            if (activeBtn) {
+                activeBtn.classList.remove('text-slate-600', 'hover:bg-slate-100');
+                activeBtn.classList.add('bg-blue-50', 'text-blue-700');
+            }
+
+            closeMobileSidebar();
+            renderContent();
+        };
+
+        function getFolderPath(folderId) {
+            const path = [];
+            let curr = items.find(i => i.id === folderId);
+            while (curr) {
+                path.unshift(curr);
+                curr = items.find(i => i.id === curr.parentId);
+            }
+            return path;
+        }
+
+        function renderBreadcrumb() {
+            const container = document.getElementById('breadcrumbContainer');
+            const trashBanner = document.getElementById('trashBanner');
+            const emptyTrashBtn = document.getElementById('emptyTrashBtn');
+
+            trashBanner.classList.add('hidden');
+            emptyTrashBtn.classList.add('hidden');
+
+            if (searchQuery.trim() !== '') {
+                container.innerHTML = `
+                    <span class="text-slate-500">Hasil pencarian untuk</span>
+                    <span class="font-semibold text-blue-600">"${escapeHtml(searchQuery)}"</span>
+                `;
+                return;
+            }
+
+            if (currentNav === 'recent') {
+                container.innerHTML = `<span class="text-base font-bold text-slate-800">File Terbaru</span>`;
+                return;
+            }
+            if (currentNav === 'starred') {
+                container.innerHTML = `<span class="text-base font-bold text-slate-800">Berbintang</span>`;
+                return;
+            }
+            if (currentNav === 'trash') {
+                container.innerHTML = `<span class="text-base font-bold text-slate-800">Sampah</span>`;
+                trashBanner.classList.remove('hidden');
+                const hasTrash = items.some(i => i.trashed);
+                if (hasTrash) emptyTrashBtn.classList.remove('hidden');
+                return;
+            }
+
+            // Navigasi Drive Saya + Breadcrumb Folder
+            let html = `
+                <button onclick="navigateTo('drive', null)" class="hover:bg-slate-200/70 px-2.5 py-1 rounded-lg transition ${!currentFolderId ? 'font-bold text-base text-slate-800' : 'text-slate-600'}">
+                    Drive Saya
+                </button>
+            `;
+
+            if (currentFolderId) {
+                const path = getFolderPath(currentFolderId);
+                path.forEach((folder, idx) => {
+                    const isLast = idx === path.length - 1;
+                    html += `
+                        <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+                        <button onclick="navigateTo('drive', '${folder.id}')" class="hover:bg-slate-200/70 px-2.5 py-1 rounded-lg transition truncate max-w-[160px] ${isLast ? 'font-bold text-base text-slate-800' : 'text-slate-600'}">
+                            ${escapeHtml(folder.name)}
+                        </button>
+                    `;
+                });
+            }
+
+            container.innerHTML = html;
+        }
+
+        // --- Filter & Sorting ---
+        function getFilteredItems() {
+            let filtered = [];
+
+            if (searchQuery.trim() !== '') {
+                const q = searchQuery.toLowerCase();
+                filtered = items.filter(i => !i.trashed && i.name.toLowerCase().includes(q));
+            } else if (currentNav === 'drive') {
+                filtered = items.filter(i => !i.trashed && i.parentId === currentFolderId);
+            } else if (currentNav === 'recent') {
+                filtered = items.filter(i => !i.trashed && i.type !== 'folder');
+            } else if (currentNav === 'starred') {
+                filtered = items.filter(i => !i.trashed && i.starred);
+            } else if (currentNav === 'trash') {
+                filtered = items.filter(i => i.trashed);
+            }
+
+            const sortVal = document.getElementById('sortSelect').value;
+            filtered.sort((a, b) => {
+                if (sortVal === 'name-asc') return a.name.localeCompare(b.name);
+                if (sortVal === 'name-desc') return b.name.localeCompare(a.name);
+                if (sortVal === 'date-desc') return b.updatedAt - a.updatedAt;
+                if (sortVal === 'size-desc') return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+                return 0;
+            });
+
+            return filtered;
+        }
+
+        // --- Render Konten Utama ---
+        window.renderContent = function() {
+            renderBreadcrumb();
+            updateStorageUI();
+
+            const container = document.getElementById('contentScrollArea');
+            const filtered = getFilteredItems();
+
+            if (filtered.length === 0) {
+                container.innerHTML = renderEmptyState();
+                initIcons();
+                return;
+            }
+
+            const folders = filtered.filter(i => i.type === 'folder');
+            const files = filtered.filter(i => i.type !== 'folder');
+
+            let html = '';
+
+            if (viewMode === 'grid') {
+                if (folders.length > 0) {
+                    html += `
+                        <div>
+                            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Folder (${folders.length})</h2>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                                ${folders.map(f => renderFolderCard(f)).join('')}
+                            </div>
+                        </div>
+                    `;
+                }
+                if (files.length > 0) {
+                    html += `
+                        <div>
+                            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">File (${files.length})</h2>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+                                ${files.map(file => renderFileCard(file)).join('')}
+                            </div>
+                        </div>
+                    `;
+                }
+            } else {
+                html += `
+                    <div class="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500 bg-slate-50/80">
+                                        <th class="py-3 px-4">Nama</th>
+                                        <th class="py-3 px-4 hidden sm:table-cell">Terakhir Diubah</th>
+                                        <th class="py-3 px-4 hidden md:table-cell">Ukuran</th>
+                                        <th class="py-3 px-4 text-right w-16">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 text-sm">
+                                    ${[...folders, ...files].map(item => renderListRow(item)).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                `;
+            }
+
+            container.innerHTML = html;
+            initIcons();
+        };
+
+        function renderEmptyState() {
+            let icon = 'folder-open';
+            let title = 'Folder ini masih kosong';
+            let desc = 'Klik tombol "+ Baru" atau seret file/video ke sini untuk mulai menyimpan.';
+
+            if (searchQuery.trim() !== '') {
+                icon = 'search-x';
+                title = 'Tidak ada hasil ditemukan';
+                desc = 'Coba gunakan kata kunci pencarian yang berbeda.';
+            } else if (currentNav === 'starred') {
+                icon = 'star';
+                title = 'Belum ada file berbintang';
+                desc = 'Tandai file atau folder penting dengan bintang agar mudah ditemukan.';
+            } else if (currentNav === 'trash') {
+                icon = 'trash-2';
+                title = 'Sampah kosong';
+                desc = 'File yang Anda hapus akan muncul di sini sebelum dihapus permanen.';
+            }
+
+            return `
+                <div class="h-full min-h-[320px] flex flex-col items-center justify-center text-center p-6">
+                    <div class="w-16 h-16 rounded-3xl bg-slate-200/60 text-slate-400 flex items-center justify-center mb-4">
+                        <i data-lucide="${icon}" class="w-8 h-8"></i>
+                    </div>
+                    <h3 class="text-base font-semibold text-slate-700 mb-1">${title}</h3>
+                    <p class="text-xs text-slate-500 max-w-xs leading-relaxed">${desc}</p>
+                </div>
+            `;
+        }
+
+        function renderFolderCard(folder) {
+            return `
+                <div 
+                    ondblclick="handleItemDoubleClick('${folder.id}')" 
+                    oncontextmenu="openItemMenu(event, '${folder.id}')"
+                    class="group bg-white hover:bg-blue-50/40 border border-slate-200/80 hover:border-blue-300 rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer transition shadow-2xs hover:shadow-sm"
+                >
+                    <div class="flex items-center gap-3 overflow-hidden">
+                        <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                            <i data-lucide="folder" class="w-5 h-5 fill-blue-600/20"></i>
+                        </div>
+                        <div class="overflow-hidden">
+                            <p class="text-sm font-medium text-slate-800 truncate">${escapeHtml(folder.name)}</p>
+                            <p class="text-[11px] text-slate-400">${formatDate(folder.updatedAt)}</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        ${folder.starred ? `<i data-lucide="star" class="w-3.5 h-3.5 text-amber-400 fill-amber-400"></i>` : ''}
+                        <button onclick="openItemMenu(event, '${folder.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
+                            <i data-lucide="more-vertical" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderFileCard(file) {
+            const style = getTypeStyle(file.type);
+            const hasThumb = file.type === 'image' && file.imageUrl;
+
+            return `
+                <div 
+                    ondblclick="handleItemDoubleClick('${file.id}')" 
+                    oncontextmenu="openItemMenu(event, '${file.id}')"
+                    class="group bg-white border border-slate-200/80 hover:border-blue-300 rounded-2xl overflow-hidden flex flex-col cursor-pointer transition shadow-2xs hover:shadow-md"
+                >
+                    <!-- Area Thumbnail / Ikon -->
+                    <div class="h-36 ${hasThumb ? 'bg-slate-900' : style.bg} relative flex items-center justify-center overflow-hidden">
+                        ${hasThumb 
+                            ? `<img src="${file.imageUrl}" alt="${escapeHtml(file.name)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" onerror="this.style.display='none'">` 
+                            : `<div class="w-14 h-14 rounded-2xl bg-white/80 backdrop-blur-xs ${style.text} flex items-center justify-center shadow-xs group-hover:scale-110 transition">
+                                 <i data-lucide="${style.icon}" class="w-7 h-7"></i>
+                               </div>`
+                        }
+                        ${file.starred ? `
+                            <span class="absolute top-2.5 left-2.5 w-6 h-6 rounded-full bg-white/90 backdrop-blur-xs flex items-center justify-center shadow-xs">
+                                <i data-lucide="star" class="w-3.5 h-3.5 text-amber-400 fill-amber-400"></i>
+                            </span>
+                        ` : ''}
+                        ${file.type === 'video' ? `
+                            <span class="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/70 text-white text-[10px] font-medium flex items-center gap-1">
+                                <i data-lucide="play" class="w-2.5 h-2.5 fill-white"></i> Video
+                            </span>
+                        ` : ''}
+                    </div>
+
+                    <!-- Footer Info File -->
+                    <div class="p-3 flex items-center justify-between gap-2 bg-white">
+                        <div class="flex items-center gap-2.5 overflow-hidden">
+                            <div class="w-7 h-7 rounded-lg ${style.bg} ${style.text} flex items-center justify-center shrink-0">
+                                <i data-lucide="${style.icon}" class="w-3.5 h-3.5"></i>
+                            </div>
+                            <div class="overflow-hidden">
+                                <p class="text-xs font-semibold text-slate-800 truncate" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</p>
+                                <p class="text-[11px] text-slate-400">${formatBytes(file.sizeBytes)} • ${formatDate(file.updatedAt)}</p>
+                            </div>
+                        </div>
+                        <button onclick="openItemMenu(event, '${file.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
+                            <i data-lucide="more-vertical" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderListRow(item) {
+            const style = getTypeStyle(item.type);
+            return `
+                <tr 
+                    ondblclick="handleItemDoubleClick('${item.id}')" 
+                    oncontextmenu="openItemMenu(event, '${item.id}')"
+                    class="hover:bg-blue-50/40 cursor-pointer transition group"
+                >
+                    <td class="py-3 px-4">
+                        <div class="flex items-center gap-3">
+                            <div class="w-8 h-8 rounded-xl ${style.bg} ${style.text} flex items-center justify-center shrink-0">
+                                <i data-lucide="${style.icon}" class="w-4 h-4"></i>
+                            </div>
+                            <span class="font-medium text-slate-800 truncate max-w-[200px] sm:max-w-xs md:max-w-md">${escapeHtml(item.name)}</span>
+                            ${item.starred ? `<i data-lucide="star" class="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0"></i>` : ''}
+                        </div>
+                    </td>
+                    <td class="py-3 px-4 text-xs text-slate-500 hidden sm:table-cell">${formatDate(item.updatedAt)}</td>
+                    <td class="py-3 px-4 text-xs text-slate-500 hidden md:table-cell">${item.type === 'folder' ? '—' : formatBytes(item.sizeBytes)}</td>
+                    <td class="py-3 px-4 text-right">
+                        <button onclick="openItemMenu(event, '${item.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
+                            <i data-lucide="more-vertical" class="w-4 h-4"></i>
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }
+
+        // --- Interaksi Item (Double Click & Context Menu) ---
+        window.handleItemDoubleClick = function(id) {
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+
+            if (item.trashed) {
+                showToast('Pulihkan item dari sampah terlebih dahulu untuk membukanya.');
+                return;
+            }
+
+            if (item.type === 'folder') {
+                navigateTo('drive', item.id);
+            } else {
+                openPreview(item);
+            }
+        };
+
+        window.openItemMenu = function(e, id) {
+            e.preventDefault();
+            e.stopPropagation();
+
+            activeContextItemId = id;
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+
+            const menu = document.getElementById('itemContextMenu');
+            let menuHtml = '';
+
+            if (item.trashed) {
+                menuHtml = `
+                    <button onclick="restoreItem('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5 text-emerald-600 font-medium">
+                        <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                        <span>Pulihkan</span>
+                    </button>
+                    <button onclick="confirmDeletePermanent('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-red-50 flex items-center gap-2.5 text-red-600">
+                        <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        <span>Hapus Permanen</span>
+                    </button>
+                `;
+            } else {
+                menuHtml = `
+                    <button onclick="handleItemDoubleClick('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
+                        <i data-lucide="${item.type === 'folder' ? 'folder-open' : 'eye'}" class="w-4 h-4 text-slate-500"></i>
+                        <span>${item.type === 'folder' ? 'Buka Folder' : 'Pratinjau'}</span>
+                    </button>
+                    <button onclick="toggleStar('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
+                        <i data-lucide="star" class="w-4 h-4 ${item.starred ? 'text-amber-400 fill-amber-400' : 'text-slate-500'}"></i>
+                        <span>${item.starred ? 'Hapus Bintang' : 'Beri Bintang'}</span>
+                    </button>
+                    <button onclick="openRenameModal('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
+                        <i data-lucide="pencil" class="w-4 h-4 text-slate-500"></i>
+                        <span>Ganti Nama</span>
+                    </button>
+                    ${item.type !== 'folder' ? `
+                        <button onclick="downloadItem('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
+                            <i data-lucide="download" class="w-4 h-4 text-slate-500"></i>
+                            <span>Unduh</span>
+                        </button>
+                    ` : ''}
+                    <div class="my-1 border-t border-slate-100"></div>
+                    <button onclick="moveToTrash('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-red-50 flex items-center gap-2.5 text-red-600">
+                        <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        <span>Pindahkan ke Sampah</span>
+                    </button>
+                `;
+            }
+
+            menu.innerHTML = menuHtml;
+            menu.classList.remove('hidden');
+            initIcons();
+
+            const rect = menu.getBoundingClientRect();
+            let x = e.clientX;
+            let y = e.clientY;
+            if (x + rect.width > window.innerWidth) x = window.innerWidth - rect.width - 12;
+            if (y + rect.height > window.innerHeight) y = window.innerHeight - rect.height - 12;
+
+            menu.style.left = `${x}px`;
+            menu.style.top = `${y}px`;
+        };
+
+        // --- Aksi Manajemen Item (Tersinkronisasi dengan Cloud) ---
+        window.toggleStar = async function(id) {
+            hideContextMenu();
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+
+            const newStarred = !item.starred;
+            item.starred = newStarred;
+            renderContent();
+
+            if (isCloudReady) {
+                try {
+                    await updateDoc(doc(itemsCollectionRef, id), { starred: newStarred });
+                } catch (e) { console.error(e); }
+            }
+            showToast(newStarred ? `"${item.name}" ditambahkan ke Berbintang` : `Bintang dihapus dari "${item.name}"`);
+        };
+
+        window.moveToTrash = async function(id) {
+            hideContextMenu();
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+
+            item.trashed = true;
+            renderContent();
+
+            if (isCloudReady) {
+                try {
+                    await updateDoc(doc(itemsCollectionRef, id), { trashed: true });
+                } catch (e) { console.error(e); }
+            }
+            showToast(`"${item.name}" dipindahkan ke Sampah`);
+        };
+
+        window.restoreItem = async function(id) {
+            hideContextMenu();
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+
+            item.trashed = false;
+            renderContent();
+
+            if (isCloudReady) {
+                try {
+                    await updateDoc(doc(itemsCollectionRef, id), { trashed: false });
+                } catch (e) { console.error(e); }
+            }
+            showToast(`"${item.name}" berhasil dipulihkan`);
+        };
+
+        window.confirmDeletePermanent = function(id) {
+            hideContextMenu();
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+
+            openConfirmModal(
+                'Hapus Permanen?',
+                `File atau folder "${item.name}" akan dihapus selamanya dan tidak bisa dikembalikan.`,
+                async () => {
+                    const toDeleteIds = new Set([id]);
+                    if (item.type === 'folder') {
+                        let added = true;
+                        while (added) {
+                            added = false;
+                            items.forEach(i => {
+                                if (toDeleteIds.has(i.parentId) && !toDeleteIds.has(i.id)) {
+                                    toDeleteIds.add(i.id);
+                                    added = true;
+                                }
+                            });
+                        }
+                    }
+
+                    const deletedItems = items.filter(i => toDeleteIds.has(i.id));
+                    items = items.filter(i => !toDeleteIds.has(i.id));
+                    renderContent();
+
+                    if (isCloudReady) {
+                        for (const delItem of deletedItems) {
+                            try {
+                                await deleteDoc(doc(itemsCollectionRef, delItem.id));
+                                // Bersihkan juga potongan chunk video/file jika ada
+                                if (delItem.isChunked && delItem.chunkCount > 0) {
+                                    const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
+                                    for (let c = 0; c < delItem.chunkCount; c++) {
+                                        await deleteDoc(doc(chunksCol, `${delItem.id}_chunk_${c}`));
+                                    }
+                                }
+                            } catch (e) { console.error(e); }
+                        }
+                    }
+                    showToast(`"${item.name}" dihapus secara permanen`);
+                }
+            );
+        };
+
+        window.confirmEmptyTrash = function() {
+            openConfirmModal(
+                'Kosongkan Sampah?',
+                'Semua item di dalam sampah akan dihapus secara permanen.',
+                async () => {
+                    const trashedItems = items.filter(i => i.trashed);
+                    items = items.filter(i => !i.trashed);
+                    renderContent();
+
+                    if (isCloudReady) {
+                        for (const tItem of trashedItems) {
+                            try {
+                                await deleteDoc(doc(itemsCollectionRef, tItem.id));
+                                if (tItem.isChunked && tItem.chunkCount > 0) {
+                                    const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
+                                    for (let c = 0; c < tItem.chunkCount; c++) {
+                                        await deleteDoc(doc(chunksCol, `${tItem.id}_chunk_${c}`));
+                                    }
+                                }
+                            } catch (e) { console.error(e); }
+                        }
+                    }
+                    showToast('Sampah berhasil dikosongkan');
+                }
+            );
+        };
+
+        // --- Modal Folder Baru & Rename ---
+        window.openNewFolderModal = function() {
+            closeNewDropdown();
+            openInputModal('Folder Baru', 'Folder Tanpa Judul', async (name) => {
+                const newFolder = {
+                    id: 'folder_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                    name: name,
+                    type: 'folder',
+                    parentId: currentNav === 'drive' ? currentFolderId : null,
+                    sizeBytes: 0,
+                    starred: false,
+                    trashed: false,
+                    updatedAt: Date.now()
+                };
+
+                if (isCloudReady) {
+                    try {
+                        await setDoc(doc(itemsCollectionRef, newFolder.id), newFolder);
+                    } catch (e) { console.error(e); }
+                } else {
+                    items.push(newFolder);
+                    renderContent();
+                }
+                showToast(`Folder "${name}" berhasil dibuat`);
+            });
+        };
+
+        window.openRenameModal = function(id) {
+            hideContextMenu();
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+
+            openInputModal('Ganti Nama', item.name, async (newName) => {
+                item.name = newName;
+                item.updatedAt = Date.now();
+                renderContent();
+
+                if (isCloudReady) {
+                    try {
+                        await updateDoc(doc(itemsCollectionRef, id), { name: newName, updatedAt: item.updatedAt });
+                    } catch (e) { console.error(e); }
+                }
+                showToast(`Nama berhasil diubah menjadi "${newName}"`);
+            });
+        };
+
+        function openInputModal(title, defaultValue, onConfirm) {
+            const modal = document.getElementById('inputModal');
+            const titleEl = document.getElementById('inputModalTitle');
+            const field = document.getElementById('inputModalField');
+            const confirmBtn = document.getElementById('inputModalConfirmBtn');
+
+            titleEl.textContent = title;
+            field.value = defaultValue;
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                field.focus();
+                field.select();
+            }, 50);
+
+            const submit = () => {
+                const val = field.value.trim();
+                if (!val) {
+                    showToast('Nama tidak boleh kosong');
+                    return;
+                }
+                closeInputModal();
+                onConfirm(val);
+            };
+
+            confirmBtn.onclick = submit;
+            field.onkeydown = (e) => {
+                if (e.key === 'Enter') submit();
+                if (e.key === 'Escape') closeInputModal();
+            };
+        }
+
+        window.closeInputModal = function() {
+            document.getElementById('inputModal').classList.add('hidden');
+        };
+
+        // --- Modal Catatan Cepat ---
+        window.openQuickNoteModal = function() {
+            closeNewDropdown();
+            document.getElementById('noteTitleInput').value = '';
+            document.getElementById('noteContentInput').value = '';
+            document.getElementById('noteModal').classList.remove('hidden');
+            setTimeout(() => document.getElementById('noteTitleInput').focus(), 50);
+        };
+
+        window.closeNoteModal = function() {
+            document.getElementById('noteModal').classList.add('hidden');
+        };
+
+        window.saveQuickNote = async function() {
+            let title = document.getElementById('noteTitleInput').value.trim();
+            const content = document.getElementById('noteContentInput').value;
+            if (!title) title = 'Catatan_Baru.txt';
+            if (!title.includes('.')) title += '.txt';
+
+            const newFile = {
+                id: 'note_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                name: title,
+                type: 'doc',
+                parentId: currentNav === 'drive' ? currentFolderId : null,
+                sizeBytes: new Blob([content]).size || 128,
+                starred: false,
+                trashed: false,
+                updatedAt: Date.now(),
+                contentText: content || '(Dokumen kosong)'
+            };
+
+            closeNoteModal();
+
+            if (isCloudReady) {
+                try {
+                    await setDoc(doc(itemsCollectionRef, newFile.id), newFile);
+                } catch (e) { console.error(e); }
+            } else {
+                items.push(newFile);
+                renderContent();
+            }
+            showToast(`Catatan "${title}" disimpan ke Cloud`);
+        };
+
+        // --- Upload File (Tombol & Drag-and-Drop) ---
+        window.triggerFileUpload = function() {
+            closeNewDropdown();
+            document.getElementById('fileUploadInput').click();
+        };
+
+        async function processUploadedFiles(fileList) {
+            if (!fileList || fileList.length === 0) return;
+
+            const files = Array.from(fileList);
+            showToast(`Mengunggah ${files.length} file ke Cloud...`);
+
+            for (const file of files) {
+                const type = detectFileType(file.name, file.type);
+                const previewData = await readFileForCloudSync(file, type);
+                const newId = 'file_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+
+                localFileCache.set(newId, {
+                    fileDataUrl: previewData.fileDataUrl,
+                    imageUrl: previewData.imageUrl
+                });
+
+                const newItem = {
+                    id: newId,
+                    name: file.name,
+                    type: type,
+                    parentId: currentNav === 'drive' ? currentFolderId : null,
+                    sizeBytes: file.size,
+                    starred: false,
+                    trashed: false,
+                    updatedAt: Date.now(),
+                    imageUrl: previewData.isChunked ? null : previewData.imageUrl,
+                    fileDataUrl: previewData.isChunked ? null : (previewData.isCloudStored ? previewData.fileDataUrl : null),
+                    contentText: previewData.contentText,
+                    isChunked: previewData.isChunked || false,
+                    chunkCount: previewData.chunks ? previewData.chunks.length : 0
+                };
+
+                if (isCloudReady) {
+                    // Simpan potongan data secara paralel per batch agar unggah video & file besar jauh lebih cepat
+                    if (previewData.isChunked && previewData.chunks.length > 0) {
+                        const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
+                        const BATCH_SIZE = 10;
+                        for (let i = 0; i < previewData.chunks.length; i += BATCH_SIZE) {
+                            const batchPromises = [];
+                            for (let idx = i; idx < Math.min(i + BATCH_SIZE, previewData.chunks.length); idx++) {
+                                batchPromises.push(
+                                    setDoc(doc(chunksCol, `${newId}_chunk_${idx}`), {
+                                        fileId: newId,
+                                        index: idx,
+                                        data: previewData.chunks[idx]
+                                    })
+                                );
+                            }
+                            await Promise.all(batchPromises);
+                        }
+                    }
+                    await setDoc(doc(itemsCollectionRef, newId), newItem);
+                } else {
+                    items.push({
+                        ...newItem,
+                        imageUrl: previewData.imageUrl,
+                        fileDataUrl: previewData.fileDataUrl
+                    });
+                }
+            }
+
+            if (!isCloudReady) {
+                renderContent();
+            }
+            showToast(`${files.length} file berhasil diunggah & disinkronkan!`);
+        }
+
+        // --- Pratinjau & Unduh File ---
+        window.openPreview = async function(item) {
+            const modal = document.getElementById('previewModal');
+            const titleEl = document.getElementById('previewTitle');
+            const metaEl = document.getElementById('previewMeta');
+            const iconBox = document.getElementById('previewHeaderIcon');
+            const bodyEl = document.getElementById('previewBody');
+            const downloadBtn = document.getElementById('previewDownloadBtn');
+
+            const style = getTypeStyle(item.type);
+            titleEl.textContent = item.name;
+            metaEl.textContent = `${style.label} • ${formatBytes(item.sizeBytes)} • Diubah ${formatDate(item.updatedAt)}`;
+            iconBox.className = `w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${style.bg} ${style.text}`;
+            iconBox.innerHTML = `<i data-lucide="${style.icon}" class="w-4 h-4"></i>`;
+
+            downloadBtn.onclick = () => downloadItem(item.id);
+            modal.classList.remove('hidden');
+
+            // Tampilkan loading sementara jika file perlu diambil dari potongan cloud
+            if (item.isChunked && !item.fileDataUrl) {
+                bodyEl.innerHTML = `
+                    <div class="flex flex-col items-center justify-center p-8 text-slate-600">
+                        <div class="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-3"></div>
+                        <p class="text-sm font-medium">Memuat file dari Cloud...</p>
+                    </div>
+                `;
+            }
+
+            const resolvedUrl = await resolveFullFileDataUrl(item);
+
+            if (item.type === 'image' && (resolvedUrl || item.imageUrl)) {
+                const imgSrc = resolvedUrl || item.imageUrl;
+                bodyEl.innerHTML = `<img src="${imgSrc}" alt="${escapeHtml(item.name)}" class="max-h-[65vh] max-w-full rounded-xl shadow-md object-contain">`;
+            } else if (item.type === 'video' && resolvedUrl) {
+                bodyEl.innerHTML = `<video src="${resolvedUrl}" controls autoplay class="max-h-[65vh] max-w-full rounded-xl shadow-md bg-black"></video>`;
+            } else if (item.type === 'audio' && resolvedUrl) {
+                bodyEl.innerHTML = `
+                    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col items-center gap-4 w-full max-w-md">
+                        <div class="w-16 h-16 rounded-2xl bg-pink-50 text-pink-600 flex items-center justify-center">
+                            <i data-lucide="music" class="w-8 h-8"></i>
+                        </div>
+                        <p class="text-sm font-semibold text-slate-800 text-center">${escapeHtml(item.name)}</p>
+                        <audio src="${resolvedUrl}" controls class="w-full"></audio>
+                    </div>
+                `;
+            } else if (item.contentText) {
+                bodyEl.innerHTML = `
+                    <div class="w-full h-full bg-white rounded-2xl p-6 border border-slate-200 shadow-xs overflow-auto max-h-[60vh]">
+                        <pre class="text-sm text-slate-700 whitespace-pre-wrap font-sans leading-relaxed">${escapeHtml(item.contentText)}</pre>
+                    </div>
+                `;
+            } else {
+                bodyEl.innerHTML = `
+                    <div class="text-center p-8 bg-white rounded-2xl border border-slate-200 max-w-sm">
+                        <div class="w-16 h-16 rounded-2xl ${style.bg} ${style.text} flex items-center justify-center mx-auto mb-4">
+                            <i data-lucide="${style.icon}" class="w-8 h-8"></i>
+                        </div>
+                        <h4 class="font-semibold text-slate-800 mb-1">${escapeHtml(item.name)}</h4>
+                        <p class="text-xs text-slate-500 mb-4">Pratinjau langsung tidak tersedia untuk format ini, silakan unduh untuk membukanya di perangkat Anda.</p>
+                        <button onclick="downloadItem('${item.id}')" class="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition cursor-pointer">
+                            Unduh File (${formatBytes(item.sizeBytes)})
+                        </button>
+                    </div>
+                `;
+            }
+
+            initIcons();
+        };
+
+        window.closePreviewModal = function() {
+            const modal = document.getElementById('previewModal');
+            modal.classList.add('hidden');
+            document.getElementById('previewBody').innerHTML = '';
+        };
+
+        window.downloadItem = async function(id) {
+            hideContextMenu();
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+
+            try {
+                if (item.isChunked && !item.fileDataUrl) {
+                    showToast(`Menyiapkan unduhan "${item.name}" dari Cloud...`);
+                }
+
+                const resolvedUrl = await resolveFullFileDataUrl(item);
+                const triggerDownload = (hrefUrl, filename) => {
+                    const a = document.createElement('a');
+                    a.style.display = 'none';
+                    a.href = hrefUrl;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    setTimeout(() => {
+                        document.body.removeChild(a);
+                    }, 1000);
+                };
+
+                if (resolvedUrl) {
+                    if (resolvedUrl.startsWith('data:')) {
+                        const blob = dataUrlToBlob(resolvedUrl);
+                        const blobUrl = URL.createObjectURL(blob);
+                        triggerDownload(blobUrl, item.name);
+                        setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+                    } else {
+                        triggerDownload(resolvedUrl, item.name);
+                    }
+                    showToast(`Mengunduh "${item.name}"...`);
+                    return;
+                }
+
+                if (item.contentText) {
+                    const blob = new Blob([item.contentText], { type: 'text/plain;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    triggerDownload(url, item.name);
+                    setTimeout(() => URL.revokeObjectURL(url), 10000);
+                    showToast(`Mengunduh "${item.name}"...`);
+                    return;
+                }
+
+                if (item.imageUrl) {
+                    window.open(item.imageUrl, '_blank');
+                    showToast(`Membuka "${item.name}"...`);
+                    return;
+                }
+
+                showToast(`Gagal mengunduh: file "${item.name}" melebihi batas sinkronisasi lintas perangkat (>100MB).`);
+            } catch (err) {
+                console.error('Download error:', err);
+                showToast(`Terjadi kesalahan saat mengunduh "${item.name}".`);
+            }
+        };
+
+        // --- Modal Konfirmasi & Toast ---
+        function openConfirmModal(title, message, onConfirm) {
+            const modal = document.getElementById('confirmModal');
+            document.getElementById('confirmTitle').textContent = title;
+            document.getElementById('confirmMessage').textContent = message;
+            modal.classList.remove('hidden');
+
+            document.getElementById('confirmActionBtn').onclick = () => {
+                closeConfirmModal();
+                onConfirm();
+            };
+        }
+
+        window.closeConfirmModal = function() {
+            document.getElementById('confirmModal').classList.add('hidden');
+        };
+
+        window.showToast = function(message) {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            toast.className = 'bg-slate-800 text-white text-xs font-medium px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2.5 transform transition-all duration-300 translate-y-2 opacity-0 pointer-events-auto';
+            toast.innerHTML = `
+                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+                <span>${escapeHtml(message)}</span>
+            `;
+            container.appendChild(toast);
+            initIcons();
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        };
+
+        // --- Storage Indicator ---
+        function updateStorageUI() {
+            const totalBytes = items.reduce((acc, item) => acc + (item.sizeBytes || 0), 0);
+            const maxBytes = 1024 * 1024 * 1024 * 1024; // 1 TB (1024 GB)
+            const percent = Math.min(100, Math.max(1, (totalBytes / maxBytes) * 100));
+
+            const bar = document.getElementById('storageProgressBar');
+            const text = document.getElementById('storageText');
+            if (bar) bar.style.width = `${percent.toFixed(2)}%`;
+            if (text) text.textContent = `Terpakai ${formatBytes(totalBytes)} dari 1 TB`;
+        }
+
+        // --- View Mode Toggle ---
+        window.setViewMode = function(mode) {
+            viewMode = mode;
+            const gridBtn = document.getElementById('viewGridBtn');
+            const listBtn = document.getElementById('viewListBtn');
+
+            if (mode === 'grid') {
+                gridBtn.className = 'p-1.5 rounded-lg bg-white text-blue-600 shadow-sm transition';
+                listBtn.className = 'p-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition';
+            } else {
+                listBtn.className = 'p-1.5 rounded-lg bg-white text-blue-600 shadow-sm transition';
+                gridBtn.className = 'p-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition';
+            }
+            renderContent();
+        };
+
+        // --- Helpers Dropdown & Mobile Sidebar ---
+        function closeNewDropdown() {
+            document.getElementById('newDropdown').classList.add('hidden');
+        }
+
+        function hideContextMenu() {
+            document.getElementById('itemContextMenu').classList.add('hidden');
+        }
+
+        function closeMobileSidebar() {
+            document.getElementById('sidebar').classList.add('-translate-x-full');
+            document.getElementById('sidebarBackdrop').classList.add('hidden');
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return str.replace(/[&<>"']/g, m => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            })[m]);
+        }
+
+        // --- Event Listeners Global ---
+        document.getElementById('newBtn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            document.getElementById('newDropdown').classList.toggle('hidden');
+            document.getElementById('profilePopover').classList.add('hidden');
+            hideContextMenu();
+        });
+
+        document.getElementById('profileBtn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            document.getElementById('profilePopover').classList.toggle('hidden');
+            closeNewDropdown();
+            hideContextMenu();
+        });
+
+        document.getElementById('mobileMenuBtn').addEventListener('click', () => {
+            document.getElementById('sidebar').classList.remove('-translate-x-full');
+            document.getElementById('sidebarBackdrop').classList.remove('hidden');
+        });
+
+        document.getElementById('sidebarBackdrop').addEventListener('click', closeMobileSidebar);
+
+        document.addEventListener('click', () => {
+            closeNewDropdown();
+            document.getElementById('profilePopover').classList.add('hidden');
+            hideContextMenu();
+        });
+
+        // Search Real-time
+        const searchInput = document.getElementById('searchInput');
+        const clearSearchBtn = document.getElementById('clearSearchBtn');
+
+        searchInput.addEventListener('input', (e) => {
+            searchQuery = e.target.value;
+            if (searchQuery.length > 0) {
+                clearSearchBtn.classList.remove('hidden');
+            } else {
+                clearSearchBtn.classList.add('hidden');
+            }
+            renderContent();
+        });
+
+        clearSearchBtn.addEventListener('click', () => {
+            searchInput.value = '';
+            searchQuery = '';
+            clearSearchBtn.classList.add('hidden');
+            renderContent();
+        });
+
+        // Input File Upload Change
+        document.getElementById('fileUploadInput').addEventListener('change', (e) => {
+            processUploadedFiles(e.target.files);
+            e.target.value = '';
+        });
+
+        // Drag & Drop pada Workspace
+        const workspace = document.getElementById('workspaceArea');
+        const dropOverlay = document.getElementById('dropOverlay');
+        let dragCounter = 0;
+
+        workspace.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            dragCounter++;
+            dropOverlay.classList.remove('hidden');
+        });
+
+        workspace.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dragCounter--;
+            if (dragCounter <= 0) {
+                dragCounter = 0;
+                dropOverlay.classList.add('hidden');
+            }
+        });
+
+        workspace.addEventListener('dragover', (e) => {
+            e.preventDefault();
+        });
+
+        workspace.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dragCounter = 0;
+            dropOverlay.classList.add('hidden');
+            if (e.dataTransfer && e.dataTransfer.files.length > 0) {
+                processUploadedFiles(e.dataTransfer.files);
+            }
+        });
+
+        // Jalankan render awal dan aktifkan sinkronisasi cloud
+        renderContent();
+        initCloudSync();
+    </script>
+</body>
+</html>
