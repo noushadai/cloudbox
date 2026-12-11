@@ -105,18 +105,29 @@
                     </div>
                     <div class="pt-3 space-y-2 text-xs text-slate-600">
                         <div class="flex justify-between">
-                            <span>Status Sinkronisasi:</span>
-                            <span id="syncDetailText" class="font-medium text-emerald-600">Aktif (Real-time)</span>
+                            <span>Status Penyimpanan:</span>
+                            <span id="syncDetailText" class="font-medium text-emerald-600">Aktif (Permanen)</span>
                         </div>
                         <div class="flex justify-between">
                             <span>Kapasitas Cloud:</span>
                             <span class="font-medium text-slate-800">1 TB (1.024 GB)</span>
                         </div>
                         <p class="text-[11px] text-slate-400 leading-relaxed pt-1">
-                            File dan folder yang diunggah di laptop otomatis muncul di handphone saat membuka aplikasi ini.
+                            Semua file, video, dan folder tersimpan permanen di perangkat Anda dan tetap aman saat halaman di-refresh.
                         </p>
                     </div>
-                    <div class="pt-3 mt-2 border-t border-slate-100">
+                    <div class="pt-3 mt-2 border-t border-slate-100 space-y-2">
+                        <div class="grid grid-cols-2 gap-1.5">
+                            <button onclick="exportBackupData()" class="py-1.5 px-2 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition flex items-center justify-center gap-1">
+                                <i data-lucide="download-cloud" class="w-3.5 h-3.5 text-blue-600"></i>
+                                <span>Ekspor Data</span>
+                            </button>
+                            <button onclick="triggerImportBackup()" class="py-1.5 px-2 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition flex items-center justify-center gap-1">
+                                <i data-lucide="upload-cloud" class="w-3.5 h-3.5 text-emerald-600"></i>
+                                <span>Impor Data</span>
+                            </button>
+                        </div>
+                        <input type="file" id="importBackupInput" accept=".json" class="hidden">
                         <button onclick="showToast('Penyimpanan CloudBox Anda memiliki kapasitas penuh 1 TB!')" class="w-full py-2 text-xs font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition">
                             Paket Aktif: 1 TB Pro
                         </button>
@@ -358,175 +369,236 @@
         // Ukuran maksimal per potongan data di Firestore (~700KB aman di bawah batas 1MB)
         const CHUNK_SIZE_CHARS = 700000;
 
-        // --- Data Awal Default (Di-seed jika cloud masih kosong) ---
+        // --- Penyimpanan Permanen Lokal (IndexedDB untuk Vercel / Standalone Hosting) ---
+        const IDB_NAME = 'CloudBoxPersistentDB';
+        const IDB_VERSION = 1;
+        let idbInstance = null;
+
+        function openPersistentDB() {
+            return new Promise((resolve, reject) => {
+                if (idbInstance) return resolve(idbInstance);
+                const request = indexedDB.open(IDB_NAME, IDB_VERSION);
+                request.onupgradeneeded = (e) => {
+                    const database = e.target.result;
+                    if (!database.objectStoreNames.contains('items')) {
+                        database.createObjectStore('items', { keyPath: 'id' });
+                    }
+                    if (!database.objectStoreNames.contains('files')) {
+                        database.createObjectStore('files', { keyPath: 'id' });
+                    }
+                    if (!database.objectStoreNames.contains('meta')) {
+                        database.createObjectStore('meta', { keyPath: 'key' });
+                    }
+                };
+                request.onsuccess = (e) => {
+                    idbInstance = e.target.result;
+                    resolve(idbInstance);
+                };
+                request.onerror = (e) => reject(e.target.error);
+            });
+        }
+
+        async function idbPut(storeName, value) {
+            try {
+                const database = await openPersistentDB();
+                return new Promise((resolve, reject) => {
+                    const tx = database.transaction(storeName, 'readwrite');
+                    tx.objectStore(storeName).put(value);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = (e) => reject(e.target.error);
+                });
+            } catch (e) {
+                console.error('IDB Put Error:', e);
+            }
+        }
+
+        async function idbGet(storeName, key) {
+            try {
+                const database = await openPersistentDB();
+                return new Promise((resolve, reject) => {
+                    const tx = database.transaction(storeName, 'readonly');
+                    const req = tx.objectStore(storeName).get(key);
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = (e) => reject(e.target.error);
+                });
+            } catch (e) {
+                console.error('IDB Get Error:', e);
+                return null;
+            }
+        }
+
+        async function idbGetAll(storeName) {
+            try {
+                const database = await openPersistentDB();
+                return new Promise((resolve, reject) => {
+                    const tx = database.transaction(storeName, 'readonly');
+                    const req = tx.objectStore(storeName).getAll();
+                    req.onsuccess = () => resolve(req.result || []);
+                    req.onerror = (e) => reject(e.target.error);
+                });
+            } catch (e) {
+                console.error('IDB GetAll Error:', e);
+                return [];
+            }
+        }
+
+        async function idbDelete(storeName, key) {
+            try {
+                const database = await openPersistentDB();
+                return new Promise((resolve, reject) => {
+                    const tx = database.transaction(storeName, 'readwrite');
+                    tx.objectStore(storeName).delete(key);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = (e) => reject(e.target.error);
+                });
+            } catch (e) {
+                console.error('IDB Delete Error:', e);
+            }
+        }
+
+        // --- Data Awal Default ---
         const initialSeedItems = [
-            { id: 'f1', name: 'Dokumen Kerja', type: 'folder', parentId: null, sizeBytes: 0, starred: true, trashed: false, updatedAt: Date.now() - 86400000 * 3 },
-            { id: 'f2', name: 'Foto & Media', type: 'folder', parentId: null, sizeBytes: 0, starred: false, trashed: false, updatedAt: Date.now() - 86400000 * 5 },
-            { id: 'f3', name: 'Arsip Proyek', type: 'folder', parentId: null, sizeBytes: 0, starred: false, trashed: false, updatedAt: Date.now() - 86400000 * 10 },
-            { id: 'f4', name: 'Desain UI', type: 'folder', parentId: 'f1', sizeBytes: 0, starred: false, trashed: false, updatedAt: Date.now() - 86400000 * 2 },
-            { id: 'file1', name: 'Proposal_Bisnis_2026.pdf', type: 'pdf', parentId: null, sizeBytes: 2450000, starred: true, trashed: false, updatedAt: Date.now() - 3600000 * 5, contentText: 'Ringkasan Eksekutif Proposal Bisnis CloudBox 2026.\n\n1. Latar Belakang\n2. Strategi Pengembangan\n3. Estimasi Anggaran & Proyeksi Pertumbuhan.' },
-            { id: 'file2', name: 'Laporan_Keuangan_Q1.xlsx', type: 'sheet', parentId: null, sizeBytes: 840000, starred: false, trashed: false, updatedAt: Date.now() - 86400000 * 1, contentText: 'Bulan | Pemasukan | Pengeluaran | Laba Bersih\nJanuari | Rp 45.000.000 | Rp 20.000.000 | Rp 25.000.000\nFebruari | Rp 52.000.000 | Rp 22.500.000 | Rp 29.500.000\nMaret | Rp 61.000.000 | Rp 24.000.000 | Rp 37.000.000' },
-            { id: 'file3', name: 'Pemandangan_Gunung.jpg', type: 'image', parentId: 'f2', sizeBytes: 3120000, starred: true, trashed: false, updatedAt: Date.now() - 86400000 * 4, imageUrl: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=900&q=80' },
-            { id: 'file4', name: 'Catatan_Rapat_Tim.txt', type: 'doc', parentId: 'f1', sizeBytes: 14200, starred: false, trashed: false, updatedAt: Date.now() - 7200000, contentText: 'Hasil Rapat Mingguan Tim Produk:\n- Finalisasi antarmuka pengguna (UI)\n- Pengujian fitur unggah drag-and-drop\n- Persiapan rilis versi beta minggu depan.' },
-            { id: 'file5', name: 'Backup_Assets_Lama.zip', type: 'zip', parentId: null, sizeBytes: 15800000, starred: false, trashed: true, updatedAt: Date.now() - 86400000 * 12 }
+            {
+                id: 'folder_welcome',
+                name: 'Dokumen Kerja',
+                type: 'folder',
+                parentId: null,
+                sizeBytes: 0,
+                starred: true,
+                trashed: false,
+                updatedAt: Date.now() - 86400000
+            },
+            {
+                id: 'note_welcome',
+                name: 'Selamat_Datang_CloudBox.txt',
+                type: 'doc',
+                parentId: null,
+                sizeBytes: 256,
+                starred: false,
+                trashed: false,
+                updatedAt: Date.now() - 3600000,
+                contentText: 'Selamat datang di CloudBox!\n\nSemua file, video, foto, dan folder yang Anda unggah di sini akan tersimpan secara permanen di peramban Anda (IndexedDB) serta tersinkronisasi lintas perangkat saat terhubung ke Cloud.'
+            }
         ];
 
         // --- State Aplikasi ---
         let items = [...initialSeedItems];
-        // Cache memori lokal untuk menyimpan Data URL / Object URL sesi saat ini
         const localFileCache = new Map();
-
-        let currentNav = 'drive'; // 'drive', 'recent', 'starred', 'trash'
+        let currentNav = 'drive';
         let currentFolderId = null;
-        let viewMode = 'grid'; // 'grid', 'list'
+        let viewMode = 'grid';
         let searchQuery = '';
         let activeContextItemId = null;
 
-        // --- Inisialisasi Ikon & UI ---
+        // --- Helper Keamanan & Format ---
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
         function initIcons() {
             if (window.lucide) {
-                lucide.createIcons();
+                window.lucide.createIcons();
             }
         }
 
-        // --- Inisialisasi Sinkronisasi Cloud Lintas Perangkat ---
-        async function initCloudSync() {
-            const badge = document.getElementById('syncStatusBadge');
-            const detailText = document.getElementById('syncDetailText');
-
-            try {
-                if (typeof __firebase_config === 'undefined') {
-                    throw new Error('Konfigurasi cloud tidak tersedia');
-                }
-
-                const firebaseConfig = JSON.parse(__firebase_config);
-                const app = initializeApp(firebaseConfig);
-                auth = getAuth(app);
-                db = getFirestore(app);
-
-                // Autentikasi sebelum mengakses database
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await signInWithCustomToken(auth, __initial_auth_token);
-                } else {
-                    await signInAnonymously(auth);
-                }
-
-                currentUser = auth.currentUser;
-                if (!currentUser) return;
-
-                isCloudReady = true;
-                itemsCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_items');
-                const metaDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'cloudbox_meta', 'init_flag');
-
-                // Cek apakah penyimpanan cloud baru pertama kali digunakan
-                const metaSnap = await getDoc(metaDocRef);
-                if (!metaSnap.exists()) {
-                    await setDoc(metaDocRef, { initialized: true, createdAt: Date.now() });
-                    for (const seed of initialSeedItems) {
-                        await setDoc(doc(itemsCollectionRef, seed.id), seed);
-                    }
-                }
-
-                // Dengarkan perubahan real-time dari semua perangkat (laptop, HP, tablet)
-                onSnapshot(itemsCollectionRef, (snapshot) => {
-                    const cloudItems = [];
-                    snapshot.forEach((docSnap) => {
-                        const data = docSnap.data();
-                        const cached = localFileCache.get(data.id);
-                        if (cached) {
-                            if (!data.fileDataUrl && cached.fileDataUrl) data.fileDataUrl = cached.fileDataUrl;
-                            if (!data.imageUrl && cached.imageUrl) data.imageUrl = cached.imageUrl;
-                        }
-                        cloudItems.push(data);
-                    });
-                    items = cloudItems;
-                    renderContent();
-                }, (error) => {
-                    console.error('Error sinkronisasi:', error);
-                    if (detailText) {
-                        detailText.textContent = 'Mode Lokal';
-                        detailText.className = 'font-medium text-amber-600';
-                    }
-                });
-
-                if (badge) {
-                    badge.classList.remove('hidden');
-                    badge.classList.add('flex');
-                }
-                if (detailText) {
-                    detailText.textContent = 'Terhubung (Lintas Perangkat)';
-                    detailText.className = 'font-medium text-emerald-600';
-                }
-            } catch (err) {
-                console.warn('Berjalan dalam mode sesi lokal:', err);
-                if (detailText) {
-                    detailText.textContent = 'Sesi Lokal';
-                    detailText.className = 'font-medium text-slate-600';
-                }
-            }
-        }
-
-        // --- Helper Format & Tipe File ---
         function formatBytes(bytes) {
             if (!bytes || bytes === 0) return '0 B';
             const k = 1024;
             const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
             const i = Math.floor(Math.log(bytes) / Math.log(k));
-            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
         }
 
         function formatDate(timestamp) {
-            const date = new Date(timestamp);
-            return date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+            if (!timestamp) return '-';
+            const d = new Date(timestamp);
+            return d.toLocaleDateString('id-ID', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
         }
 
-        function detectFileType(fileName, mimeType = '') {
-            const ext = fileName.split('.').pop().toLowerCase();
-            if (mimeType.startsWith('image/') || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(ext)) return 'image';
-            if (mimeType.startsWith('video/') || ['mp4', 'mkv', 'mov', 'avi', 'webm'].includes(ext)) return 'video';
-            if (mimeType.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a'].includes(ext)) return 'audio';
-            if (ext === 'pdf') return 'pdf';
-            if (['xls', 'xlsx', 'csv'].includes(ext)) return 'sheet';
-            if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return 'zip';
+        function detectFileType(file) {
+            const mime = (file.type || '').toLowerCase();
+            const name = (file.name || '').toLowerCase();
+            if (mime.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|svg|bmp)$/.test(name)) return 'image';
+            if (mime.startsWith('video/') || /\.(mp4|webm|mkv|mov|avi)$/.test(name)) return 'video';
+            if (mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/.test(name)) return 'audio';
+            if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
+            if (/\.(zip|rar|7z|tar|gz)$/.test(name)) return 'archive';
+            if (/\.(xls|xlsx|csv)$/.test(name)) return 'sheet';
             return 'doc';
         }
 
         function getTypeStyle(type) {
             switch (type) {
-                case 'folder':
-                    return { icon: 'folder', bg: 'bg-blue-50', text: 'text-blue-600', label: 'Folder' };
-                case 'image':
-                    return { icon: 'image', bg: 'bg-purple-50', text: 'text-purple-600', label: 'Gambar' };
-                case 'video':
-                    return { icon: 'video', bg: 'bg-rose-50', text: 'text-rose-600', label: 'Video' };
-                case 'audio':
-                    return { icon: 'music', bg: 'bg-pink-50', text: 'text-pink-600', label: 'Audio' };
-                case 'pdf':
-                    return { icon: 'file-text', bg: 'bg-red-50', text: 'text-red-600', label: 'PDF' };
-                case 'sheet':
-                    return { icon: 'table', bg: 'bg-emerald-50', text: 'text-emerald-600', label: 'Spreadsheet' };
-                case 'zip':
-                    return { icon: 'archive', bg: 'bg-amber-50', text: 'text-amber-600', label: 'Arsip ZIP' };
-                default:
-                    return { icon: 'file', bg: 'bg-sky-50', text: 'text-sky-600', label: 'Dokumen' };
+                case 'folder': return { icon: 'folder', bg: 'bg-blue-50', text: 'text-blue-600' };
+                case 'image': return { icon: 'image', bg: 'bg-purple-50', text: 'text-purple-600' };
+                case 'video': return { icon: 'video', bg: 'bg-rose-50', text: 'text-rose-600' };
+                case 'audio': return { icon: 'music', bg: 'bg-pink-50', text: 'text-pink-600' };
+                case 'pdf': return { icon: 'file-text', bg: 'bg-red-50', text: 'text-red-600' };
+                case 'archive': return { icon: 'archive', bg: 'bg-amber-50', text: 'text-amber-600' };
+                case 'sheet': return { icon: 'table', bg: 'bg-emerald-50', text: 'text-emerald-600' };
+                default: return { icon: 'file-text', bg: 'bg-sky-50', text: 'text-sky-600' };
             }
         }
 
-        // --- Konversi Data URL ke Blob (Aman untuk Video & File Besar) ---
-        function dataUrlToBlob(dataUrl) {
-            const parts = dataUrl.split(',');
-            const mimeMatch = parts[0].match(/:(.*?);/);
-            const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
-            const bstr = atob(parts[1]);
-            let n = bstr.length;
-            const u8arr = new Uint8Array(n);
-            while (n--) {
-                u8arr[n] = bstr.charCodeAt(n);
-            }
-            return new Blob([u8arr], { type: mime });
+        window.showToast = function(message) {
+            const container = document.getElementById('toastContainer');
+            if (!container) return;
+            const toast = document.createElement('div');
+            toast.className = 'bg-slate-800 text-white text-xs font-medium px-4 py-3 rounded-2xl shadow-lg border border-slate-700 flex items-center gap-2.5 transform transition-all duration-300 translate-y-2 opacity-0';
+            toast.innerHTML = `
+                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+                <span>${escapeHtml(message)}</span>
+            `;
+            container.appendChild(toast);
+            initIcons();
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('translate-y-2', 'opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        };
+
+        function updateStorageUI() {
+            const totalBytes = items.reduce((acc, item) => acc + (item.sizeBytes || 0), 0);
+            const maxBytes = 1024 * 1024 * 1024 * 1024; // 1 TB (1024 GB)
+            const percent = Math.min(100, Math.max(1, (totalBytes / maxBytes) * 100));
+            const bar = document.getElementById('storageProgressBar');
+            const text = document.getElementById('storageText');
+            if (bar) bar.style.width = `${percent.toFixed(2)}%`;
+            if (text) text.textContent = `Terpakai ${formatBytes(totalBytes)} dari 1 TB`;
         }
 
-        // --- Helper untuk membaca & memecah file (termasuk video) agar bisa disinkronkan & diunduh lintas perangkat ---
+        window.setViewMode = function(mode) {
+            viewMode = mode;
+            const gridBtn = document.getElementById('viewGridBtn');
+            const listBtn = document.getElementById('viewListBtn');
+            if (mode === 'grid') {
+                gridBtn.className = 'p-1.5 rounded-lg bg-white text-blue-600 shadow-sm transition';
+                listBtn.className = 'p-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition';
+            } else {
+                listBtn.className = 'p-1.5 rounded-lg bg-white text-blue-600 shadow-sm transition';
+                gridBtn.className = 'p-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition';
+            }
+            renderContent();
+        };
+
+        // --- Helper File & Blob ---
         function readFileAsDataURL(file) {
             return new Promise((resolve, reject) => {
                 const reader = new FileReader();
@@ -545,9 +617,21 @@
             });
         }
 
+        function dataUrlToBlob(dataUrl) {
+            const parts = dataUrl.split(',');
+            const mimeMatch = parts[0].match(/:(.*?);/);
+            const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+            const bstr = atob(parts[1]);
+            let n = bstr.length;
+            const u8arr = new Uint8Array(n);
+            while (n--) {
+                u8arr[n] = bstr.charCodeAt(n);
+            }
+            return new Blob([u8arr], { type: mime });
+        }
+
         async function readFileForCloudSync(file, type) {
-            // Batas aman penyimpanan chunk cloud ditingkatkan menjadi 100MB per file untuk video & foto besar
-            const MAX_CLOUD_FILE_BYTES = 100 * 1024 * 1024;
+            const MAX_CLOUD_FILE_BYTES = 100 * 1024 * 1024; // 100 MB
             const objectUrl = URL.createObjectURL(file);
 
             try {
@@ -565,7 +649,6 @@
 
                 if (file.size <= MAX_CLOUD_FILE_BYTES) {
                     const dataUrl = await readFileAsDataURL(file);
-                    // Jika <= 700KB, simpan langsung dalam 1 dokumen
                     if (dataUrl.length <= CHUNK_SIZE_CHARS) {
                         return {
                             imageUrl: type === 'image' ? dataUrl : null,
@@ -577,12 +660,10 @@
                         };
                     }
 
-                    // Jika > 700KB (misal video MP4/WebM atau foto RAW/HD), pecah menjadi beberapa bagian (chunks)
                     const chunks = [];
                     for (let i = 0; i < dataUrl.length; i += CHUNK_SIZE_CHARS) {
                         chunks.push(dataUrl.slice(i, i + CHUNK_SIZE_CHARS));
                     }
-
                     return {
                         imageUrl: type === 'image' ? objectUrl : null,
                         fileDataUrl: objectUrl,
@@ -596,7 +677,6 @@
                 console.error('Gagal membaca file untuk sinkronisasi:', err);
             }
 
-            // Fallback untuk file sangat besar (>100MB): tetap bisa diputar & diunduh penuh di sesi perangkat ini
             return {
                 imageUrl: type === 'image' ? objectUrl : null,
                 fileDataUrl: objectUrl,
@@ -607,70 +687,152 @@
             };
         }
 
-        // Mengambil dan menggabungkan kembali potongan file (seperti video) dari cloud
         async function resolveFullFileDataUrl(item) {
-            if (item.fileDataUrl && (item.fileDataUrl.startsWith('data:') || item.fileDataUrl.startsWith('blob:'))) {
-                return item.fileDataUrl;
-            }
-            if (item.imageUrl && (item.imageUrl.startsWith('data:') || item.imageUrl.startsWith('blob:'))) {
-                return item.imageUrl;
-            }
+            // 1. Cek cache sesi aktif
             const cached = localFileCache.get(item.id);
             if (cached && cached.fileDataUrl) {
                 return cached.fileDataUrl;
             }
 
-            if (item.isChunked && item.chunkCount > 0 && isCloudReady) {
+            // 2. Cek data inline di metadata item
+            if (item.fileDataUrl) {
+                return item.fileDataUrl;
+            }
+
+            // 3. Cek penyimpanan permanen lokal (IndexedDB - untuk Vercel / refresh halaman)
+            const localRecord = await idbGet('files', item.id);
+            if (localRecord && localRecord.dataUrl) {
+                localFileCache.set(item.id, { fileDataUrl: localRecord.dataUrl });
+                return localRecord.dataUrl;
+            }
+
+            // 4. Ambil potongan dari Firestore Cloud jika tersedia
+            if (isCloudReady && item.isChunked && item.chunkCount > 0) {
                 try {
                     const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
                     const chunkPromises = [];
                     for (let idx = 0; idx < item.chunkCount; idx++) {
                         chunkPromises.push(getDoc(doc(chunksCol, `${item.id}_chunk_${idx}`)));
                     }
-                    const chunkSnaps = await Promise.all(chunkPromises);
-                    const sortedChunks = [];
-                    for (let i = 0; i < chunkSnaps.length; i++) {
-                        if (chunkSnaps[i].exists()) {
-                            sortedChunks.push(chunkSnaps[i].data().data);
+                    const snaps = await Promise.all(chunkPromises);
+                    let assembled = '';
+                    for (const snap of snaps) {
+                        if (snap.exists()) {
+                            assembled += snap.data().data || '';
                         }
                     }
-
-                    if (sortedChunks.length === item.chunkCount) {
-                        const fullDataUrl = sortedChunks.join('');
-                        const blob = dataUrlToBlob(fullDataUrl);
-                        const blobUrl = URL.createObjectURL(blob);
-                        localFileCache.set(item.id, {
-                            fileDataUrl: blobUrl,
-                            imageUrl: item.type === 'image' ? blobUrl : null
-                        });
-                        item.fileDataUrl = blobUrl;
-                        if (item.type === 'image') item.imageUrl = blobUrl;
-                        return blobUrl;
+                    if (assembled) {
+                        localFileCache.set(item.id, { fileDataUrl: assembled });
+                        await idbPut('files', { id: item.id, dataUrl: assembled });
+                        return assembled;
                     }
                 } catch (err) {
-                    console.error('Gagal menggabungkan potongan file:', err);
+                    console.error('Gagal mengambil potongan dari cloud:', err);
                 }
             }
+
             return null;
         }
 
+        // --- Inisialisasi Sinkronisasi Cloud & Penyimpanan Permanen ---
+        async function loadLocalPersistentState() {
+            const savedItems = await idbGetAll('items');
+            const seededMeta = await idbGet('meta', 'seeded');
+
+            if (savedItems.length > 0) {
+                items = savedItems;
+            } else if (!seededMeta) {
+                for (const seed of initialSeedItems) {
+                    await idbPut('items', seed);
+                }
+                await idbPut('meta', { key: 'seeded', value: true });
+                items = [...initialSeedItems];
+            } else {
+                items = [];
+            }
+            renderContent();
+        }
+
+        async function initCloudSync() {
+            await loadLocalPersistentState();
+
+            const rawConfig = typeof __firebase_config !== 'undefined' ? __firebase_config : null;
+            if (!rawConfig) {
+                const badge = document.getElementById('syncStatusBadge');
+                const detail = document.getElementById('syncDetailText');
+                if (badge) {
+                    badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-blue-500"></span><span>Penyimpanan Permanen</span>`;
+                }
+                if (detail) {
+                    detail.textContent = 'Aktif (IndexedDB Lokal)';
+                }
+                return;
+            }
+
+            try {
+                const firebaseConfig = typeof rawConfig === 'string' ? JSON.parse(rawConfig) : rawConfig;
+                const app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (!user) return;
+                    currentUser = user;
+                    isCloudReady = true;
+                    itemsCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_items');
+
+                    onSnapshot(itemsCollectionRef, async (snapshot) => {
+                        if (snapshot.empty) {
+                            const seeded = await idbGet('meta', 'cloud_seeded');
+                            if (!seeded) {
+                                await idbPut('meta', { key: 'cloud_seeded', value: true });
+                                for (const seed of initialSeedItems) {
+                                    await setDoc(doc(itemsCollectionRef, seed.id), seed);
+                                }
+                            }
+                            return;
+                        }
+
+                        const cloudItems = [];
+                        snapshot.forEach((docSnap) => {
+                            cloudItems.push(docSnap.data());
+                        });
+                        items = cloudItems;
+                        for (const it of cloudItems) {
+                            await idbPut('items', it);
+                        }
+                        renderContent();
+                    }, (error) => {
+                        console.error('Firestore snapshot error:', error);
+                    });
+                });
+            } catch (err) {
+                console.error('Firebase init error:', err);
+            }
+        }
+
         // --- Navigasi & Breadcrumb ---
-        window.navigateTo = function(nav, folderId = null) {
+        window.navigateTo = function(nav, folderId) {
             currentNav = nav;
             currentFolderId = folderId;
             searchQuery = '';
             const searchInput = document.getElementById('searchInput');
+            const clearBtn = document.getElementById('clearSearchBtn');
             if (searchInput) searchInput.value = '';
-            document.getElementById('clearSearchBtn').classList.add('hidden');
+            if (clearBtn) clearBtn.classList.add('hidden');
 
-            document.querySelectorAll('.nav-item').forEach(btn => {
-                btn.classList.remove('bg-blue-50', 'text-blue-700');
-                btn.classList.add('text-slate-600', 'hover:bg-slate-100');
+            document.querySelectorAll('.nav-item').forEach((btn) => {
+                btn.className = 'nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition';
             });
-            const activeBtn = document.getElementById(`nav-${nav}`);
-            if (activeBtn) {
-                activeBtn.classList.remove('text-slate-600', 'hover:bg-slate-100');
-                activeBtn.classList.add('bg-blue-50', 'text-blue-700');
+            const activeNavBtn = document.getElementById(`nav-${nav}`);
+            if (activeNavBtn) {
+                activeNavBtn.className = 'nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium bg-blue-50 text-blue-700 transition';
             }
 
             closeMobileSidebar();
@@ -680,7 +842,9 @@
         function getFolderPath(folderId) {
             const path = [];
             let curr = items.find(i => i.id === folderId);
-            while (curr) {
+            const visited = new Set();
+            while (curr && !visited.has(curr.id)) {
+                visited.add(curr.id);
                 path.unshift(curr);
                 curr = items.find(i => i.id === curr.parentId);
             }
@@ -689,11 +853,14 @@
 
         function renderBreadcrumb() {
             const container = document.getElementById('breadcrumbContainer');
-            const trashBanner = document.getElementById('trashBanner');
-            const emptyTrashBtn = document.getElementById('emptyTrashBtn');
+            if (!container) return;
 
-            trashBanner.classList.add('hidden');
-            emptyTrashBtn.classList.add('hidden');
+            const navTitles = {
+                drive: 'Drive Saya',
+                recent: 'Terbaru',
+                starred: 'Berbintang',
+                trash: 'Sampah'
+            };
 
             if (searchQuery.trim() !== '') {
                 container.innerHTML = `
@@ -703,179 +870,148 @@
                 return;
             }
 
-            if (currentNav === 'recent') {
-                container.innerHTML = `<span class="text-base font-bold text-slate-800">File Terbaru</span>`;
-                return;
-            }
-            if (currentNav === 'starred') {
-                container.innerHTML = `<span class="text-base font-bold text-slate-800">Berbintang</span>`;
-                return;
-            }
-            if (currentNav === 'trash') {
-                container.innerHTML = `<span class="text-base font-bold text-slate-800">Sampah</span>`;
-                trashBanner.classList.remove('hidden');
-                const hasTrash = items.some(i => i.trashed);
-                if (hasTrash) emptyTrashBtn.classList.remove('hidden');
-                return;
-            }
-
-            // Navigasi Drive Saya + Breadcrumb Folder
             let html = `
-                <button onclick="navigateTo('drive', null)" class="hover:bg-slate-200/70 px-2.5 py-1 rounded-lg transition ${!currentFolderId ? 'font-bold text-base text-slate-800' : 'text-slate-600'}">
-                    Drive Saya
+                <button onclick="navigateTo('${currentNav}', null)" class="px-2.5 py-1 rounded-lg hover:bg-slate-200/70 font-semibold text-slate-800 transition">
+                    ${navTitles[currentNav] || 'Drive Saya'}
                 </button>
             `;
 
-            if (currentFolderId) {
+            if (currentNav === 'drive' && currentFolderId) {
                 const path = getFolderPath(currentFolderId);
                 path.forEach((folder, idx) => {
                     const isLast = idx === path.length - 1;
-                    html += `
-                        <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-                        <button onclick="navigateTo('drive', '${folder.id}')" class="hover:bg-slate-200/70 px-2.5 py-1 rounded-lg transition truncate max-w-[160px] ${isLast ? 'font-bold text-base text-slate-800' : 'text-slate-600'}">
-                            ${escapeHtml(folder.name)}
-                        </button>
-                    `;
+                    html += `<i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>`;
+                    if (isLast) {
+                        html += `<span class="px-2.5 py-1 font-semibold text-blue-600">${escapeHtml(folder.name)}</span>`;
+                    } else {
+                        html += `<button onclick="navigateTo('drive', '${folder.id}')" class="px-2.5 py-1 rounded-lg hover:bg-slate-200/70 text-slate-700 transition">${escapeHtml(folder.name)}</button>`;
+                    }
                 });
             }
 
             container.innerHTML = html;
         }
 
-        // --- Filter & Sorting ---
-        function getFilteredItems() {
-            let filtered = [];
+        // --- Render Konten Workspace ---
+        window.renderContent = function() {
+            renderBreadcrumb();
+            updateStorageUI();
 
+            const trashBanner = document.getElementById('trashBanner');
+            const emptyTrashBtn = document.getElementById('emptyTrashBtn');
+            const trashedItems = items.filter(i => i.trashed);
+
+            if (currentNav === 'trash' && searchQuery.trim() === '') {
+                trashBanner.classList.remove('hidden');
+                if (trashedItems.length > 0) {
+                    emptyTrashBtn.classList.remove('hidden');
+                } else {
+                    emptyTrashBtn.classList.add('hidden');
+                }
+            } else {
+                trashBanner.classList.add('hidden');
+                emptyTrashBtn.classList.add('hidden');
+            }
+
+            // Filter item berdasarkan navigasi atau pencarian
+            let filtered = [];
             if (searchQuery.trim() !== '') {
                 const q = searchQuery.toLowerCase();
                 filtered = items.filter(i => !i.trashed && i.name.toLowerCase().includes(q));
             } else if (currentNav === 'drive') {
-                filtered = items.filter(i => !i.trashed && i.parentId === currentFolderId);
+                filtered = items.filter(i => !i.trashed && (i.parentId || null) === (currentFolderId || null));
             } else if (currentNav === 'recent') {
                 filtered = items.filter(i => !i.trashed && i.type !== 'folder');
             } else if (currentNav === 'starred') {
                 filtered = items.filter(i => !i.trashed && i.starred);
             } else if (currentNav === 'trash') {
-                filtered = items.filter(i => i.trashed);
+                filtered = trashedItems;
             }
 
-            const sortVal = document.getElementById('sortSelect').value;
+            // Urutkan item
+            const sortVal = document.getElementById('sortSelect')?.value || 'name-asc';
             filtered.sort((a, b) => {
                 if (sortVal === 'name-asc') return a.name.localeCompare(b.name);
                 if (sortVal === 'name-desc') return b.name.localeCompare(a.name);
-                if (sortVal === 'date-desc') return b.updatedAt - a.updatedAt;
+                if (sortVal === 'date-desc') return (b.updatedAt || 0) - (a.updatedAt || 0);
                 if (sortVal === 'size-desc') return (b.sizeBytes || 0) - (a.sizeBytes || 0);
                 return 0;
             });
 
-            return filtered;
-        }
+            const folders = filtered.filter(i => i.type === 'folder');
+            const files = filtered.filter(i => i.type !== 'folder');
+            const scrollArea = document.getElementById('contentScrollArea');
 
-        // --- Render Konten Utama ---
-        window.renderContent = function() {
-            renderBreadcrumb();
-            updateStorageUI();
-
-            const container = document.getElementById('contentScrollArea');
-            const filtered = getFilteredItems();
-
-            if (filtered.length === 0) {
-                container.innerHTML = renderEmptyState();
+            if (folders.length === 0 && files.length === 0) {
+                scrollArea.innerHTML = `
+                    <div class="h-full flex flex-col items-center justify-center text-center py-16">
+                        <div class="w-20 h-20 rounded-3xl bg-slate-100 text-slate-400 flex items-center justify-center mb-4">
+                            <i data-lucide="folder-open" class="w-10 h-10"></i>
+                        </div>
+                        <h3 class="text-base font-semibold text-slate-700 mb-1">Belum ada file atau folder di sini</h3>
+                        <p class="text-xs text-slate-500 max-w-xs">Klik tombol "+ Baru" di sebelah kiri atau tarik & lepaskan file langsung ke area ini.</p>
+                    </div>
+                `;
                 initIcons();
                 return;
             }
-
-            const folders = filtered.filter(i => i.type === 'folder');
-            const files = filtered.filter(i => i.type !== 'folder');
 
             let html = '';
 
             if (viewMode === 'grid') {
                 if (folders.length > 0) {
                     html += `
-                        <div>
+                        <section>
                             <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Folder (${folders.length})</h2>
                             <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5">
-                                ${folders.map(f => renderFolderCard(f)).join('')}
+                                ${folders.map(f => renderFolderGridCard(f)).join('')}
                             </div>
-                        </div>
+                        </section>
                     `;
                 }
                 if (files.length > 0) {
                     html += `
-                        <div>
+                        <section>
                             <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">File (${files.length})</h2>
                             <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
-                                ${files.map(file => renderFileCard(file)).join('')}
+                                ${files.map(file => renderFileGridCard(file)).join('')}
                             </div>
-                        </div>
+                        </section>
                     `;
                 }
             } else {
                 html += `
                     <div class="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
-                        <div class="overflow-x-auto">
-                            <table class="w-full text-left border-collapse">
-                                <thead>
-                                    <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500 bg-slate-50/80">
-                                        <th class="py-3 px-4">Nama</th>
-                                        <th class="py-3 px-4 hidden sm:table-cell">Terakhir Diubah</th>
-                                        <th class="py-3 px-4 hidden md:table-cell">Ukuran</th>
-                                        <th class="py-3 px-4 text-right w-16">Aksi</th>
-                                    </tr>
-                                </thead>
-                                <tbody class="divide-y divide-slate-100 text-sm">
-                                    ${[...folders, ...files].map(item => renderListRow(item)).join('')}
-                                </tbody>
-                            </table>
-                        </div>
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-400 bg-slate-50/70">
+                                    <th class="py-3 px-4">Nama</th>
+                                    <th class="py-3 px-4 hidden sm:table-cell">Terakhir Diubah</th>
+                                    <th class="py-3 px-4 hidden md:table-cell">Ukuran</th>
+                                    <th class="py-3 px-4 text-right">Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 text-sm">
+                                ${[...folders, ...files].map(item => renderListRow(item)).join('')}
+                            </tbody>
+                        </table>
                     </div>
                 `;
             }
 
-            container.innerHTML = html;
+            scrollArea.innerHTML = html;
             initIcons();
         };
 
-        function renderEmptyState() {
-            let icon = 'folder-open';
-            let title = 'Folder ini masih kosong';
-            let desc = 'Klik tombol "+ Baru" atau seret file/video ke sini untuk mulai menyimpan.';
-
-            if (searchQuery.trim() !== '') {
-                icon = 'search-x';
-                title = 'Tidak ada hasil ditemukan';
-                desc = 'Coba gunakan kata kunci pencarian yang berbeda.';
-            } else if (currentNav === 'starred') {
-                icon = 'star';
-                title = 'Belum ada file berbintang';
-                desc = 'Tandai file atau folder penting dengan bintang agar mudah ditemukan.';
-            } else if (currentNav === 'trash') {
-                icon = 'trash-2';
-                title = 'Sampah kosong';
-                desc = 'File yang Anda hapus akan muncul di sini sebelum dihapus permanen.';
-            }
-
-            return `
-                <div class="h-full min-h-[320px] flex flex-col items-center justify-center text-center p-6">
-                    <div class="w-16 h-16 rounded-3xl bg-slate-200/60 text-slate-400 flex items-center justify-center mb-4">
-                        <i data-lucide="${icon}" class="w-8 h-8"></i>
-                    </div>
-                    <h3 class="text-base font-semibold text-slate-700 mb-1">${title}</h3>
-                    <p class="text-xs text-slate-500 max-w-xs leading-relaxed">${desc}</p>
-                </div>
-            `;
-        }
-
-        function renderFolderCard(folder) {
+        function renderFolderGridCard(folder) {
             return `
                 <div 
                     ondblclick="handleItemDoubleClick('${folder.id}')" 
-                    oncontextmenu="openItemMenu(event, '${folder.id}')"
-                    class="group bg-white hover:bg-blue-50/40 border border-slate-200/80 hover:border-blue-300 rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer transition shadow-2xs hover:shadow-sm"
+                    oncontextmenu="openContextMenu(event, '${folder.id}')"
+                    class="group bg-white hover:bg-blue-50/40 border border-slate-200/80 hover:border-blue-300 rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer transition shadow-2xs"
                 >
                     <div class="flex items-center gap-3 overflow-hidden">
-                        <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                        <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
                             <i data-lucide="folder" class="w-5 h-5 fill-blue-600/20"></i>
                         </div>
                         <div class="overflow-hidden">
@@ -885,7 +1021,7 @@
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
                         ${folder.starred ? `<i data-lucide="star" class="w-3.5 h-3.5 text-amber-400 fill-amber-400"></i>` : ''}
-                        <button onclick="openItemMenu(event, '${folder.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
+                        <button onclick="openContextMenu(event, '${folder.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
                             <i data-lucide="more-vertical" class="w-4 h-4"></i>
                         </button>
                     </div>
@@ -893,48 +1029,35 @@
             `;
         }
 
-        function renderFileCard(file) {
+        function renderFileGridCard(file) {
             const style = getTypeStyle(file.type);
-            const hasThumb = file.type === 'image' && file.imageUrl;
+            const cached = localFileCache.get(file.id);
+            const thumbUrl = (cached && cached.imageUrl) || file.imageUrl;
 
             return `
                 <div 
                     ondblclick="handleItemDoubleClick('${file.id}')" 
-                    oncontextmenu="openItemMenu(event, '${file.id}')"
-                    class="group bg-white border border-slate-200/80 hover:border-blue-300 rounded-2xl overflow-hidden flex flex-col cursor-pointer transition shadow-2xs hover:shadow-md"
+                    oncontextmenu="openContextMenu(event, '${file.id}')"
+                    class="group bg-white hover:border-blue-300 border border-slate-200/80 rounded-2xl overflow-hidden flex flex-col cursor-pointer transition shadow-2xs"
                 >
-                    <!-- Area Thumbnail / Ikon -->
-                    <div class="h-36 ${hasThumb ? 'bg-slate-900' : style.bg} relative flex items-center justify-center overflow-hidden">
-                        ${hasThumb 
-                            ? `<img src="${file.imageUrl}" alt="${escapeHtml(file.name)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" onerror="this.style.display='none'">` 
-                            : `<div class="w-14 h-14 rounded-2xl bg-white/80 backdrop-blur-xs ${style.text} flex items-center justify-center shadow-xs group-hover:scale-110 transition">
-                                 <i data-lucide="${style.icon}" class="w-7 h-7"></i>
-                               </div>`
+                    <div class="h-36 bg-slate-100/80 flex items-center justify-center relative overflow-hidden border-b border-slate-100">
+                        ${thumbUrl 
+                            ? `<img src="${thumbUrl}" alt="${escapeHtml(file.name)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">`
+                            : `<div class="w-14 h-14 rounded-2xl ${style.bg} ${style.text} flex items-center justify-center"><i data-lucide="${style.icon}" class="w-7 h-7"></i></div>`
                         }
-                        ${file.starred ? `
-                            <span class="absolute top-2.5 left-2.5 w-6 h-6 rounded-full bg-white/90 backdrop-blur-xs flex items-center justify-center shadow-xs">
-                                <i data-lucide="star" class="w-3.5 h-3.5 text-amber-400 fill-amber-400"></i>
-                            </span>
-                        ` : ''}
-                        ${file.type === 'video' ? `
-                            <span class="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/70 text-white text-[10px] font-medium flex items-center gap-1">
-                                <i data-lucide="play" class="w-2.5 h-2.5 fill-white"></i> Video
-                            </span>
-                        ` : ''}
+                        ${file.starred ? `<span class="absolute top-2.5 left-2.5 bg-white/90 backdrop-blur-xs p-1 rounded-lg shadow-2xs"><i data-lucide="star" class="w-3.5 h-3.5 text-amber-400 fill-amber-400"></i></span>` : ''}
                     </div>
-
-                    <!-- Footer Info File -->
-                    <div class="p-3 flex items-center justify-between gap-2 bg-white">
+                    <div class="p-3 flex items-center justify-between gap-2">
                         <div class="flex items-center gap-2.5 overflow-hidden">
                             <div class="w-7 h-7 rounded-lg ${style.bg} ${style.text} flex items-center justify-center shrink-0">
                                 <i data-lucide="${style.icon}" class="w-3.5 h-3.5"></i>
                             </div>
                             <div class="overflow-hidden">
-                                <p class="text-xs font-semibold text-slate-800 truncate" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</p>
-                                <p class="text-[11px] text-slate-400">${formatBytes(file.sizeBytes)} • ${formatDate(file.updatedAt)}</p>
+                                <p class="text-xs font-semibold text-slate-800 truncate">${escapeHtml(file.name)}</p>
+                                <p class="text-[11px] text-slate-400">${formatBytes(file.sizeBytes)}</p>
                             </div>
                         </div>
-                        <button onclick="openItemMenu(event, '${file.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
+                        <button onclick="openContextMenu(event, '${file.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
                             <i data-lucide="more-vertical" class="w-4 h-4"></i>
                         </button>
                     </div>
@@ -947,22 +1070,22 @@
             return `
                 <tr 
                     ondblclick="handleItemDoubleClick('${item.id}')" 
-                    oncontextmenu="openItemMenu(event, '${item.id}')"
-                    class="hover:bg-blue-50/40 cursor-pointer transition group"
+                    oncontextmenu="openContextMenu(event, '${item.id}')"
+                    class="hover:bg-blue-50/40 cursor-pointer transition"
                 >
                     <td class="py-3 px-4">
                         <div class="flex items-center gap-3">
                             <div class="w-8 h-8 rounded-xl ${style.bg} ${style.text} flex items-center justify-center shrink-0">
                                 <i data-lucide="${style.icon}" class="w-4 h-4"></i>
                             </div>
-                            <span class="font-medium text-slate-800 truncate max-w-[200px] sm:max-w-xs md:max-w-md">${escapeHtml(item.name)}</span>
+                            <span class="font-medium text-slate-800 truncate max-w-[200px] sm:max-w-xs">${escapeHtml(item.name)}</span>
                             ${item.starred ? `<i data-lucide="star" class="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0"></i>` : ''}
                         </div>
                     </td>
                     <td class="py-3 px-4 text-xs text-slate-500 hidden sm:table-cell">${formatDate(item.updatedAt)}</td>
                     <td class="py-3 px-4 text-xs text-slate-500 hidden md:table-cell">${item.type === 'folder' ? '—' : formatBytes(item.sizeBytes)}</td>
                     <td class="py-3 px-4 text-right">
-                        <button onclick="openItemMenu(event, '${item.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
+                        <button onclick="openContextMenu(event, '${item.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
                             <i data-lucide="more-vertical" class="w-4 h-4"></i>
                         </button>
                     </td>
@@ -970,16 +1093,13 @@
             `;
         }
 
-        // --- Interaksi Item (Double Click & Context Menu) ---
         window.handleItemDoubleClick = function(id) {
             const item = items.find(i => i.id === id);
             if (!item) return;
-
             if (item.trashed) {
-                showToast('Pulihkan item dari sampah terlebih dahulu untuk membukanya.');
+                showToast('Pulihkan item dari Sampah terlebih dahulu untuk membukanya.');
                 return;
             }
-
             if (item.type === 'folder') {
                 navigateTo('drive', item.id);
             } else {
@@ -987,10 +1107,10 @@
             }
         };
 
-        window.openItemMenu = function(e, id) {
+        // --- Menu Konteks (Klik Kanan / Titik Tiga) ---
+        window.openContextMenu = function(e, id) {
             e.preventDefault();
             e.stopPropagation();
-
             activeContextItemId = id;
             const item = items.find(i => i.id === id);
             if (!item) return;
@@ -1011,24 +1131,24 @@
                 `;
             } else {
                 menuHtml = `
-                    <button onclick="handleItemDoubleClick('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
-                        <i data-lucide="${item.type === 'folder' ? 'folder-open' : 'eye'}" class="w-4 h-4 text-slate-500"></i>
+                    <button onclick="handleItemDoubleClick('${item.id}'); hideContextMenu();" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
+                        <i data-lucide="${item.type === 'folder' ? 'folder-open' : 'eye'}" class="w-4 h-4 text-blue-600"></i>
                         <span>${item.type === 'folder' ? 'Buka Folder' : 'Pratinjau'}</span>
-                    </button>
-                    <button onclick="toggleStar('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
-                        <i data-lucide="star" class="w-4 h-4 ${item.starred ? 'text-amber-400 fill-amber-400' : 'text-slate-500'}"></i>
-                        <span>${item.starred ? 'Hapus Bintang' : 'Beri Bintang'}</span>
-                    </button>
-                    <button onclick="openRenameModal('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
-                        <i data-lucide="pencil" class="w-4 h-4 text-slate-500"></i>
-                        <span>Ganti Nama</span>
                     </button>
                     ${item.type !== 'folder' ? `
                         <button onclick="downloadItem('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
-                            <i data-lucide="download" class="w-4 h-4 text-slate-500"></i>
+                            <i data-lucide="download" class="w-4 h-4 text-emerald-600"></i>
                             <span>Unduh</span>
                         </button>
                     ` : ''}
+                    <button onclick="toggleStar('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
+                        <i data-lucide="star" class="w-4 h-4 ${item.starred ? 'text-amber-500 fill-amber-400' : 'text-slate-500'}"></i>
+                        <span>${item.starred ? 'Hapus Bintang' : 'Beri Bintang'}</span>
+                    </button>
+                    <button onclick="openRenameModal('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-slate-50 flex items-center gap-2.5">
+                        <i data-lucide="edit-3" class="w-4 h-4 text-slate-500"></i>
+                        <span>Ganti Nama</span>
+                    </button>
                     <div class="my-1 border-t border-slate-100"></div>
                     <button onclick="moveToTrash('${item.id}')" class="w-full px-4 py-2 text-left hover:bg-red-50 flex items-center gap-2.5 text-red-600">
                         <i data-lucide="trash-2" class="w-4 h-4"></i>
@@ -1039,147 +1159,191 @@
 
             menu.innerHTML = menuHtml;
             menu.classList.remove('hidden');
+
+            const menuWidth = 208;
+            const menuHeight = 220;
+            let posX = e.clientX;
+            let posY = e.clientY;
+            if (posX + menuWidth > window.innerWidth) posX = window.innerWidth - menuWidth - 12;
+            if (posY + menuHeight > window.innerHeight) posY = window.innerHeight - menuHeight - 12;
+
+            menu.style.left = `${Math.max(12, posX)}px`;
+            menu.style.top = `${Math.max(12, posY)}px`;
+            initIcons();
+        };
+
+        window.hideContextMenu = function() {
+            const menu = document.getElementById('itemContextMenu');
+            if (menu) menu.classList.add('hidden');
+        };
+
+        // --- Pratinjau & Unduh File ---
+        window.openPreview = async function(item) {
+            hideContextMenu();
+            const modal = document.getElementById('previewModal');
+            const titleEl = document.getElementById('previewTitle');
+            const metaEl = document.getElementById('previewMeta');
+            const iconBox = document.getElementById('previewHeaderIcon');
+            const bodyEl = document.getElementById('previewBody');
+            const downloadBtn = document.getElementById('previewDownloadBtn');
+
+            const style = getTypeStyle(item.type);
+            titleEl.textContent = item.name;
+            metaEl.textContent = `${formatBytes(item.sizeBytes)} • Diubah ${formatDate(item.updatedAt)}`;
+            iconBox.className = `w-8 h-8 rounded-lg ${style.bg} ${style.text} flex items-center justify-center shrink-0`;
+            iconBox.innerHTML = `<i data-lucide="${style.icon}" class="w-4 h-4"></i>`;
+
+            downloadBtn.onclick = () => downloadItem(item.id);
+            bodyEl.innerHTML = `
+                <div class="flex flex-col items-center gap-2 text-slate-500 text-xs">
+                    <div class="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+                    <span>Memuat pratinjau file...</span>
+                </div>
+            `;
+            modal.classList.remove('hidden');
             initIcons();
 
-            const rect = menu.getBoundingClientRect();
-            let x = e.clientX;
-            let y = e.clientY;
-            if (x + rect.width > window.innerWidth) x = window.innerWidth - rect.width - 12;
-            if (y + rect.height > window.innerHeight) y = window.innerHeight - rect.height - 12;
+            const fullUrl = await resolveFullFileDataUrl(item);
 
-            menu.style.left = `${x}px`;
-            menu.style.top = `${y}px`;
-        };
-
-        // --- Aksi Manajemen Item (Tersinkronisasi dengan Cloud) ---
-        window.toggleStar = async function(id) {
-            hideContextMenu();
-            const item = items.find(i => i.id === id);
-            if (!item) return;
-
-            const newStarred = !item.starred;
-            item.starred = newStarred;
-            renderContent();
-
-            if (isCloudReady) {
-                try {
-                    await updateDoc(doc(itemsCollectionRef, id), { starred: newStarred });
-                } catch (e) { console.error(e); }
+            if (item.type === 'image' && fullUrl) {
+                bodyEl.innerHTML = `<img src="${fullUrl}" alt="${escapeHtml(item.name)}" class="max-w-full max-h-[65vh] rounded-2xl shadow-md object-contain">`;
+            } else if (item.type === 'video' && fullUrl) {
+                bodyEl.innerHTML = `<video src="${fullUrl}" controls autoplay playsinline class="max-w-full max-h-[65vh] rounded-2xl shadow-lg bg-black"></video>`;
+            } else if (item.type === 'audio' && fullUrl) {
+                bodyEl.innerHTML = `
+                    <div class="w-full max-w-md bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col items-center gap-4">
+                        <div class="w-16 h-16 rounded-2xl bg-pink-50 text-pink-600 flex items-center justify-center">
+                            <i data-lucide="music" class="w-8 h-8"></i>
+                        </div>
+                        <p class="font-semibold text-slate-800 text-sm text-center">${escapeHtml(item.name)}</p>
+                        <audio src="${fullUrl}" controls autoplay class="w-full"></audio>
+                    </div>
+                `;
+            } else if (item.type === 'pdf' && fullUrl) {
+                bodyEl.innerHTML = `<iframe src="${fullUrl}" class="w-full h-[65vh] rounded-2xl border border-slate-200 bg-white"></iframe>`;
+            } else if (item.contentText !== null && item.contentText !== undefined) {
+                bodyEl.innerHTML = `
+                    <div class="w-full h-full max-h-[65vh] bg-white p-6 rounded-2xl border border-slate-200 shadow-xs overflow-auto self-stretch">
+                        <pre class="text-xs sm:text-sm text-slate-700 whitespace-pre-wrap font-mono leading-relaxed">${escapeHtml(item.contentText)}</pre>
+                    </div>
+                `;
+            } else {
+                bodyEl.innerHTML = `
+                    <div class="text-center max-w-sm bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
+                        <div class="w-16 h-16 rounded-2xl ${style.bg} ${style.text} flex items-center justify-center mx-auto mb-3">
+                            <i data-lucide="${style.icon}" class="w-8 h-8"></i>
+                        </div>
+                        <h4 class="font-semibold text-slate-800 text-sm mb-1">${escapeHtml(item.name)}</h4>
+                        <p class="text-xs text-slate-500 mb-4">Pratinjau langsung tidak tersedia untuk format ini, silakan unduh file untuk membukanya.</p>
+                        <button onclick="downloadItem('${item.id}')" class="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl inline-flex items-center gap-1.5 transition">
+                            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                            <span>Unduh Sekarang</span>
+                        </button>
+                    </div>
+                `;
             }
-            showToast(newStarred ? `"${item.name}" ditambahkan ke Berbintang` : `Bintang dihapus dari "${item.name}"`);
+            initIcons();
         };
 
-        window.moveToTrash = async function(id) {
-            hideContextMenu();
-            const item = items.find(i => i.id === id);
-            if (!item) return;
-
-            item.trashed = true;
-            renderContent();
-
-            if (isCloudReady) {
-                try {
-                    await updateDoc(doc(itemsCollectionRef, id), { trashed: true });
-                } catch (e) { console.error(e); }
-            }
-            showToast(`"${item.name}" dipindahkan ke Sampah`);
+        window.closePreviewModal = function() {
+            const modal = document.getElementById('previewModal');
+            const bodyEl = document.getElementById('previewBody');
+            modal.classList.add('hidden');
+            bodyEl.innerHTML = '';
         };
 
-        window.restoreItem = async function(id) {
+        window.downloadItem = async function(id) {
             hideContextMenu();
             const item = items.find(i => i.id === id);
-            if (!item) return;
+            if (!item || item.type === 'folder') return;
 
-            item.trashed = false;
-            renderContent();
+            showToast(`Menyiapkan unduhan "${item.name}"...`);
 
-            if (isCloudReady) {
-                try {
-                    await updateDoc(doc(itemsCollectionRef, id), { trashed: false });
-                } catch (e) { console.error(e); }
-            }
-            showToast(`"${item.name}" berhasil dipulihkan`);
-        };
+            try {
+                let downloadUrl = await resolveFullFileDataUrl(item);
+                let revokeAfter = false;
 
-        window.confirmDeletePermanent = function(id) {
-            hideContextMenu();
-            const item = items.find(i => i.id === id);
-            if (!item) return;
-
-            openConfirmModal(
-                'Hapus Permanen?',
-                `File atau folder "${item.name}" akan dihapus selamanya dan tidak bisa dikembalikan.`,
-                async () => {
-                    const toDeleteIds = new Set([id]);
-                    if (item.type === 'folder') {
-                        let added = true;
-                        while (added) {
-                            added = false;
-                            items.forEach(i => {
-                                if (toDeleteIds.has(i.parentId) && !toDeleteIds.has(i.id)) {
-                                    toDeleteIds.add(i.id);
-                                    added = true;
-                                }
-                            });
-                        }
-                    }
-
-                    const deletedItems = items.filter(i => toDeleteIds.has(i.id));
-                    items = items.filter(i => !toDeleteIds.has(i.id));
-                    renderContent();
-
-                    if (isCloudReady) {
-                        for (const delItem of deletedItems) {
-                            try {
-                                await deleteDoc(doc(itemsCollectionRef, delItem.id));
-                                // Bersihkan juga potongan chunk video/file jika ada
-                                if (delItem.isChunked && delItem.chunkCount > 0) {
-                                    const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
-                                    for (let c = 0; c < delItem.chunkCount; c++) {
-                                        await deleteDoc(doc(chunksCol, `${delItem.id}_chunk_${c}`));
-                                    }
-                                }
-                            } catch (e) { console.error(e); }
-                        }
-                    }
-                    showToast(`"${item.name}" dihapus secara permanen`);
+                if (!downloadUrl && item.contentText !== null && item.contentText !== undefined) {
+                    const blob = new Blob([item.contentText], { type: 'text/plain;charset=utf-8' });
+                    downloadUrl = URL.createObjectURL(blob);
+                    revokeAfter = true;
                 }
-            );
-        };
 
-        window.confirmEmptyTrash = function() {
-            openConfirmModal(
-                'Kosongkan Sampah?',
-                'Semua item di dalam sampah akan dihapus secara permanen.',
-                async () => {
-                    const trashedItems = items.filter(i => i.trashed);
-                    items = items.filter(i => !i.trashed);
-                    renderContent();
-
-                    if (isCloudReady) {
-                        for (const tItem of trashedItems) {
-                            try {
-                                await deleteDoc(doc(itemsCollectionRef, tItem.id));
-                                if (tItem.isChunked && tItem.chunkCount > 0) {
-                                    const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
-                                    for (let c = 0; c < tItem.chunkCount; c++) {
-                                        await deleteDoc(doc(chunksCol, `${tItem.id}_chunk_${c}`));
-                                    }
-                                }
-                            } catch (e) { console.error(e); }
-                        }
-                    }
-                    showToast('Sampah berhasil dikosongkan');
+                if (downloadUrl && downloadUrl.startsWith('data:')) {
+                    const blob = dataUrlToBlob(downloadUrl);
+                    downloadUrl = URL.createObjectURL(blob);
+                    revokeAfter = true;
                 }
-            );
+
+                if (!downloadUrl) {
+                    showToast(`Gagal mengunduh: data file "${item.name}" tidak ditemukan.`);
+                    return;
+                }
+
+                const a = document.createElement('a');
+                a.href = downloadUrl;
+                a.download = item.name;
+                document.body.appendChild(a);
+                a.click();
+
+                setTimeout(() => {
+                    document.body.removeChild(a);
+                    if (revokeAfter) URL.revokeObjectURL(downloadUrl);
+                }, 8000);
+
+                showToast(`Mengunduh "${item.name}"`);
+            } catch (err) {
+                console.error('Download error:', err);
+                showToast(`Terjadi kesalahan saat mengunduh "${item.name}".`);
+            }
         };
 
-        // --- Modal Folder Baru & Rename ---
+        // --- Modal Konfirmasi Kustom ---
+        function openConfirmModal(title, message, onConfirm) {
+            const modal = document.getElementById('confirmModal');
+            document.getElementById('confirmTitle').textContent = title;
+            document.getElementById('confirmMessage').textContent = message;
+            const actionBtn = document.getElementById('confirmActionBtn');
+            modal.classList.remove('hidden');
+
+            actionBtn.onclick = () => {
+                closeConfirmModal();
+                onConfirm();
+            };
+        }
+
+        window.closeConfirmModal = function() {
+            document.getElementById('confirmModal').classList.add('hidden');
+        };
+
+        // --- Aksi Manajemen Item ---
+        async function saveItemToStorage(itemObj) {
+            await idbPut('items', itemObj);
+            if (isCloudReady && itemsCollectionRef) {
+                await setDoc(doc(itemsCollectionRef, itemObj.id), itemObj);
+            }
+        }
+
         window.openNewFolderModal = function() {
             closeNewDropdown();
-            openInputModal('Folder Baru', 'Folder Tanpa Judul', async (name) => {
+            const modal = document.getElementById('inputModal');
+            const title = document.getElementById('inputModalTitle');
+            const field = document.getElementById('inputModalField');
+            const confirmBtn = document.getElementById('inputModalConfirmBtn');
+
+            title.textContent = 'Folder Baru';
+            field.value = 'Folder Tanpa Judul';
+            modal.classList.remove('hidden');
+            field.focus();
+            field.select();
+
+            confirmBtn.onclick = async () => {
+                const name = field.value.trim();
+                if (!name) return;
+                closeInputModal();
+
                 const newFolder = {
-                    id: 'folder_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                    id: 'fld_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
                     name: name,
                     type: 'folder',
                     parentId: currentNav === 'drive' ? currentFolderId : null,
@@ -1189,16 +1353,11 @@
                     updatedAt: Date.now()
                 };
 
-                if (isCloudReady) {
-                    try {
-                        await setDoc(doc(itemsCollectionRef, newFolder.id), newFolder);
-                    } catch (e) { console.error(e); }
-                } else {
-                    items.push(newFolder);
-                    renderContent();
-                }
+                items.push(newFolder);
+                renderContent();
+                await saveItemToStorage(newFolder);
                 showToast(`Folder "${name}" berhasil dibuat`);
-            });
+            };
         };
 
         window.openRenameModal = function(id) {
@@ -1206,62 +1365,46 @@
             const item = items.find(i => i.id === id);
             if (!item) return;
 
-            openInputModal('Ganti Nama', item.name, async (newName) => {
-                item.name = newName;
-                item.updatedAt = Date.now();
-                renderContent();
-
-                if (isCloudReady) {
-                    try {
-                        await updateDoc(doc(itemsCollectionRef, id), { name: newName, updatedAt: item.updatedAt });
-                    } catch (e) { console.error(e); }
-                }
-                showToast(`Nama berhasil diubah menjadi "${newName}"`);
-            });
-        };
-
-        function openInputModal(title, defaultValue, onConfirm) {
             const modal = document.getElementById('inputModal');
-            const titleEl = document.getElementById('inputModalTitle');
+            const title = document.getElementById('inputModalTitle');
             const field = document.getElementById('inputModalField');
             const confirmBtn = document.getElementById('inputModalConfirmBtn');
 
-            titleEl.textContent = title;
-            field.value = defaultValue;
+            title.textContent = 'Ganti Nama';
+            field.value = item.name;
             modal.classList.remove('hidden');
-            setTimeout(() => {
-                field.focus();
-                field.select();
-            }, 50);
+            field.focus();
+            field.select();
 
-            const submit = () => {
-                const val = field.value.trim();
-                if (!val) {
-                    showToast('Nama tidak boleh kosong');
-                    return;
+            confirmBtn.onclick = async () => {
+                let newName = field.value.trim();
+                if (!newName) return;
+
+                // Pertahankan ekstensi asli jika user menghapusnya pada file
+                if (item.type !== 'folder' && item.name.includes('.') && !newName.includes('.')) {
+                    const ext = item.name.slice(item.name.lastIndexOf('.'));
+                    newName += ext;
                 }
-                closeInputModal();
-                onConfirm(val);
-            };
 
-            confirmBtn.onclick = submit;
-            field.onkeydown = (e) => {
-                if (e.key === 'Enter') submit();
-                if (e.key === 'Escape') closeInputModal();
+                closeInputModal();
+                item.name = newName;
+                item.updatedAt = Date.now();
+                renderContent();
+                await saveItemToStorage(item);
+                showToast(`Nama diubah menjadi "${newName}"`);
             };
-        }
+        };
 
         window.closeInputModal = function() {
             document.getElementById('inputModal').classList.add('hidden');
         };
 
-        // --- Modal Catatan Cepat ---
         window.openQuickNoteModal = function() {
             closeNewDropdown();
             document.getElementById('noteTitleInput').value = '';
             document.getElementById('noteContentInput').value = '';
             document.getElementById('noteModal').classList.remove('hidden');
-            setTimeout(() => document.getElementById('noteTitleInput').focus(), 50);
+            document.getElementById('noteTitleInput').focus();
         };
 
         window.closeNoteModal = function() {
@@ -1269,37 +1412,29 @@
         };
 
         window.saveQuickNote = async function() {
-            let title = document.getElementById('noteTitleInput').value.trim();
-            const content = document.getElementById('noteContentInput').value;
-            if (!title) title = 'Catatan_Baru.txt';
+            let title = document.getElementById('noteTitleInput').value.trim() || 'Catatan_Baru.txt';
             if (!title.includes('.')) title += '.txt';
+            const content = document.getElementById('noteContentInput').value;
+            closeNoteModal();
 
-            const newFile = {
-                id: 'note_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            const newNote = {
+                id: 'doc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
                 name: title,
                 type: 'doc',
                 parentId: currentNav === 'drive' ? currentFolderId : null,
-                sizeBytes: new Blob([content]).size || 128,
+                sizeBytes: new Blob([content]).size,
                 starred: false,
                 trashed: false,
                 updatedAt: Date.now(),
-                contentText: content || '(Dokumen kosong)'
+                contentText: content
             };
 
-            closeNoteModal();
-
-            if (isCloudReady) {
-                try {
-                    await setDoc(doc(itemsCollectionRef, newFile.id), newFile);
-                } catch (e) { console.error(e); }
-            } else {
-                items.push(newFile);
-                renderContent();
-            }
-            showToast(`Catatan "${title}" disimpan ke Cloud`);
+            items.push(newNote);
+            renderContent();
+            await saveItemToStorage(newNote);
+            showToast(`Catatan "${title}" disimpan`);
         };
 
-        // --- Upload File (Tombol & Drag-and-Drop) ---
         window.triggerFileUpload = function() {
             closeNewDropdown();
             document.getElementById('fileUploadInput').click();
@@ -1308,18 +1443,25 @@
         async function processUploadedFiles(fileList) {
             if (!fileList || fileList.length === 0) return;
 
-            const files = Array.from(fileList);
-            showToast(`Mengunggah ${files.length} file ke Cloud...`);
-
-            for (const file of files) {
-                const type = detectFileType(file.name, file.type);
+            for (const file of Array.from(fileList)) {
+                showToast(`Mengunggah "${file.name}"...`);
+                const type = detectFileType(file);
+                const newId = 'file_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
                 const previewData = await readFileForCloudSync(file, type);
-                const newId = 'file_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+
+                // Simpan data lengkap ke cache sesi & IndexedDB permanen
+                const fullDataUrl = previewData.isChunked
+                    ? previewData.chunks.join('')
+                    : previewData.fileDataUrl;
 
                 localFileCache.set(newId, {
-                    fileDataUrl: previewData.fileDataUrl,
-                    imageUrl: previewData.imageUrl
+                    imageUrl: previewData.imageUrl,
+                    fileDataUrl: fullDataUrl
                 });
+
+                if (fullDataUrl && fullDataUrl.startsWith('data:')) {
+                    await idbPut('files', { id: newId, dataUrl: fullDataUrl });
+                }
 
                 const newItem = {
                     id: newId,
@@ -1330,307 +1472,244 @@
                     starred: false,
                     trashed: false,
                     updatedAt: Date.now(),
-                    imageUrl: previewData.isChunked ? null : previewData.imageUrl,
-                    fileDataUrl: previewData.isChunked ? null : (previewData.isCloudStored ? previewData.fileDataUrl : null),
-                    contentText: previewData.contentText,
-                    isChunked: previewData.isChunked || false,
-                    chunkCount: previewData.chunks ? previewData.chunks.length : 0
+                    imageUrl: (!previewData.isChunked && previewData.imageUrl && previewData.imageUrl.startsWith('data:')) ? previewData.imageUrl : null,
+                    fileDataUrl: (!previewData.isChunked && previewData.fileDataUrl && previewData.fileDataUrl.startsWith('data:')) ? previewData.fileDataUrl : null,
+                    contentText: previewData.contentText || null,
+                    isChunked: previewData.isChunked,
+                    chunkCount: previewData.chunks.length
                 };
 
-                if (isCloudReady) {
-                    // Simpan potongan data secara paralel per batch agar unggah video & file besar jauh lebih cepat
-                    if (previewData.isChunked && previewData.chunks.length > 0) {
-                        const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
-                        const BATCH_SIZE = 10;
-                        for (let i = 0; i < previewData.chunks.length; i += BATCH_SIZE) {
-                            const batchPromises = [];
-                            for (let idx = i; idx < Math.min(i + BATCH_SIZE, previewData.chunks.length); idx++) {
-                                batchPromises.push(
-                                    setDoc(doc(chunksCol, `${newId}_chunk_${idx}`), {
-                                        fileId: newId,
-                                        index: idx,
-                                        data: previewData.chunks[idx]
-                                    })
-                                );
-                            }
-                            await Promise.all(batchPromises);
-                        }
-                    }
-                    await setDoc(doc(itemsCollectionRef, newId), newItem);
-                } else {
-                    items.push({
-                        ...newItem,
-                        imageUrl: previewData.imageUrl,
-                        fileDataUrl: previewData.fileDataUrl
-                    });
-                }
-            }
-
-            if (!isCloudReady) {
+                items.push(newItem);
                 renderContent();
+                await idbPut('items', newItem);
+
+                if (isCloudReady && itemsCollectionRef) {
+                    try {
+                        if (previewData.isChunked && previewData.chunks.length > 0) {
+                            const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
+                            const BATCH_SIZE = 10;
+                            for (let i = 0; i < previewData.chunks.length; i += BATCH_SIZE) {
+                                const batchPromises = [];
+                                for (let idx = i; idx < Math.min(i + BATCH_SIZE, previewData.chunks.length); idx++) {
+                                    batchPromises.push(
+                                        setDoc(doc(chunksCol, `${newId}_chunk_${idx}`), {
+                                            fileId: newId,
+                                            index: idx,
+                                            data: previewData.chunks[idx]
+                                        })
+                                    );
+                                }
+                                await Promise.all(batchPromises);
+                            }
+                        }
+                        await setDoc(doc(itemsCollectionRef, newId), newItem);
+                    } catch (err) {
+                        console.error('Gagal sync ke cloud:', err);
+                    }
+                }
+
+                showToast(`"${file.name}" berhasil diunggah!`);
             }
-            showToast(`${files.length} file berhasil diunggah & disinkronkan!`);
         }
 
-        // --- Pratinjau & Unduh File ---
-        window.openPreview = async function(item) {
-            const modal = document.getElementById('previewModal');
-            const titleEl = document.getElementById('previewTitle');
-            const metaEl = document.getElementById('previewMeta');
-            const iconBox = document.getElementById('previewHeaderIcon');
-            const bodyEl = document.getElementById('previewBody');
-            const downloadBtn = document.getElementById('previewDownloadBtn');
-
-            const style = getTypeStyle(item.type);
-            titleEl.textContent = item.name;
-            metaEl.textContent = `${style.label} • ${formatBytes(item.sizeBytes)} • Diubah ${formatDate(item.updatedAt)}`;
-            iconBox.className = `w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${style.bg} ${style.text}`;
-            iconBox.innerHTML = `<i data-lucide="${style.icon}" class="w-4 h-4"></i>`;
-
-            downloadBtn.onclick = () => downloadItem(item.id);
-            modal.classList.remove('hidden');
-
-            // Tampilkan loading sementara jika file perlu diambil dari potongan cloud
-            if (item.isChunked && !item.fileDataUrl) {
-                bodyEl.innerHTML = `
-                    <div class="flex flex-col items-center justify-center p-8 text-slate-600">
-                        <div class="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-3"></div>
-                        <p class="text-sm font-medium">Memuat file dari Cloud...</p>
-                    </div>
-                `;
-            }
-
-            const resolvedUrl = await resolveFullFileDataUrl(item);
-
-            if (item.type === 'image' && (resolvedUrl || item.imageUrl)) {
-                const imgSrc = resolvedUrl || item.imageUrl;
-                bodyEl.innerHTML = `<img src="${imgSrc}" alt="${escapeHtml(item.name)}" class="max-h-[65vh] max-w-full rounded-xl shadow-md object-contain">`;
-            } else if (item.type === 'video' && resolvedUrl) {
-                bodyEl.innerHTML = `<video src="${resolvedUrl}" controls autoplay class="max-h-[65vh] max-w-full rounded-xl shadow-md bg-black"></video>`;
-            } else if (item.type === 'audio' && resolvedUrl) {
-                bodyEl.innerHTML = `
-                    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col items-center gap-4 w-full max-w-md">
-                        <div class="w-16 h-16 rounded-2xl bg-pink-50 text-pink-600 flex items-center justify-center">
-                            <i data-lucide="music" class="w-8 h-8"></i>
-                        </div>
-                        <p class="text-sm font-semibold text-slate-800 text-center">${escapeHtml(item.name)}</p>
-                        <audio src="${resolvedUrl}" controls class="w-full"></audio>
-                    </div>
-                `;
-            } else if (item.contentText) {
-                bodyEl.innerHTML = `
-                    <div class="w-full h-full bg-white rounded-2xl p-6 border border-slate-200 shadow-xs overflow-auto max-h-[60vh]">
-                        <pre class="text-sm text-slate-700 whitespace-pre-wrap font-sans leading-relaxed">${escapeHtml(item.contentText)}</pre>
-                    </div>
-                `;
-            } else {
-                bodyEl.innerHTML = `
-                    <div class="text-center p-8 bg-white rounded-2xl border border-slate-200 max-w-sm">
-                        <div class="w-16 h-16 rounded-2xl ${style.bg} ${style.text} flex items-center justify-center mx-auto mb-4">
-                            <i data-lucide="${style.icon}" class="w-8 h-8"></i>
-                        </div>
-                        <h4 class="font-semibold text-slate-800 mb-1">${escapeHtml(item.name)}</h4>
-                        <p class="text-xs text-slate-500 mb-4">Pratinjau langsung tidak tersedia untuk format ini, silakan unduh untuk membukanya di perangkat Anda.</p>
-                        <button onclick="downloadItem('${item.id}')" class="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition cursor-pointer">
-                            Unduh File (${formatBytes(item.sizeBytes)})
-                        </button>
-                    </div>
-                `;
-            }
-
-            initIcons();
+        window.toggleStar = async function(id) {
+            hideContextMenu();
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+            item.starred = !item.starred;
+            renderContent();
+            await saveItemToStorage(item);
+            showToast(item.starred ? 'Ditambahkan ke Berbintang' : 'Dihapus dari Berbintang');
         };
 
-        window.closePreviewModal = function() {
-            const modal = document.getElementById('previewModal');
-            modal.classList.add('hidden');
-            document.getElementById('previewBody').innerHTML = '';
+        window.moveToTrash = async function(id) {
+            hideContextMenu();
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+            item.trashed = true;
+            item.updatedAt = Date.now();
+            renderContent();
+            await saveItemToStorage(item);
+            showToast(`"${item.name}" dipindahkan ke Sampah`);
         };
 
-        window.downloadItem = async function(id) {
+        window.restoreItem = async function(id) {
+            hideContextMenu();
+            const item = items.find(i => i.id === id);
+            if (!item) return;
+            item.trashed = false;
+            item.updatedAt = Date.now();
+            renderContent();
+            await saveItemToStorage(item);
+            showToast(`"${item.name}" berhasil dipulihkan`);
+        };
+
+        async function deleteItemCompletely(item) {
+            items = items.filter(i => i.id !== item.id);
+            localFileCache.delete(item.id);
+            await idbDelete('items', item.id);
+            await idbDelete('files', item.id);
+
+            if (isCloudReady && itemsCollectionRef) {
+                try {
+                    await deleteDoc(doc(itemsCollectionRef, item.id));
+                    if (item.isChunked && item.chunkCount > 0) {
+                        const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
+                        for (let idx = 0; idx < item.chunkCount; idx++) {
+                            await deleteDoc(doc(chunksCol, `${item.id}_chunk_${idx}`));
+                        }
+                    }
+                } catch (err) {
+                    console.error('Delete cloud error:', err);
+                }
+            }
+        }
+
+        window.confirmDeletePermanent = function(id) {
             hideContextMenu();
             const item = items.find(i => i.id === id);
             if (!item) return;
 
-            try {
-                if (item.isChunked && !item.fileDataUrl) {
-                    showToast(`Menyiapkan unduhan "${item.name}" dari Cloud...`);
+            openConfirmModal(
+                'Hapus Permanen?',
+                `"${item.name}" akan dihapus selamanya dan tidak dapat dipulihkan.`,
+                async () => {
+                    await deleteItemCompletely(item);
+                    renderContent();
+                    showToast(`"${item.name}" dihapus permanen`);
                 }
+            );
+        };
 
-                const resolvedUrl = await resolveFullFileDataUrl(item);
-                const triggerDownload = (hrefUrl, filename) => {
-                    const a = document.createElement('a');
-                    a.style.display = 'none';
-                    a.href = hrefUrl;
-                    a.download = filename;
-                    document.body.appendChild(a);
-                    a.click();
-                    setTimeout(() => {
-                        document.body.removeChild(a);
-                    }, 1000);
-                };
+        window.confirmEmptyTrash = function() {
+            const trashed = items.filter(i => i.trashed);
+            if (trashed.length === 0) return;
 
-                if (resolvedUrl) {
-                    if (resolvedUrl.startsWith('data:')) {
-                        const blob = dataUrlToBlob(resolvedUrl);
-                        const blobUrl = URL.createObjectURL(blob);
-                        triggerDownload(blobUrl, item.name);
-                        setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
-                    } else {
-                        triggerDownload(resolvedUrl, item.name);
+            openConfirmModal(
+                'Kosongkan Sampah?',
+                `Semua ${trashed.length} item di dalam Sampah akan dihapus secara permanen.`,
+                async () => {
+                    for (const item of trashed) {
+                        await deleteItemCompletely(item);
                     }
-                    showToast(`Mengunduh "${item.name}"...`);
-                    return;
+                    renderContent();
+                    showToast('Sampah berhasil dikosongkan');
                 }
+            );
+        };
 
-                if (item.contentText) {
-                    const blob = new Blob([item.contentText], { type: 'text/plain;charset=utf-8' });
-                    const url = URL.createObjectURL(blob);
-                    triggerDownload(url, item.name);
-                    setTimeout(() => URL.revokeObjectURL(url), 10000);
-                    showToast(`Mengunduh "${item.name}"...`);
-                    return;
-                }
-
-                if (item.imageUrl) {
-                    window.open(item.imageUrl, '_blank');
-                    showToast(`Membuka "${item.name}"...`);
-                    return;
-                }
-
-                showToast(`Gagal mengunduh: file "${item.name}" melebihi batas sinkronisasi lintas perangkat (>100MB).`);
+        // --- Ekspor & Impor Data Backup (.json) ---
+        window.exportBackupData = async function() {
+            showToast('Menyiapkan file backup CloudBox...');
+            try {
+                const allFiles = await idbGetAll('files');
+                const backupPayload = {
+                    version: 1,
+                    exportedAt: new Date().toISOString(),
+                    items: items,
+                    files: allFiles
+                };
+                const blob = new Blob([JSON.stringify(backupPayload)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `CloudBox_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(() => {
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                }, 5000);
+                showToast('File backup berhasil diunduh!');
             } catch (err) {
-                console.error('Download error:', err);
-                showToast(`Terjadi kesalahan saat mengunduh "${item.name}".`);
+                console.error('Export error:', err);
+                showToast('Gagal mengekspor data backup.');
             }
         };
 
-        // --- Modal Konfirmasi & Toast ---
-        function openConfirmModal(title, message, onConfirm) {
-            const modal = document.getElementById('confirmModal');
-            document.getElementById('confirmTitle').textContent = title;
-            document.getElementById('confirmMessage').textContent = message;
-            modal.classList.remove('hidden');
-
-            document.getElementById('confirmActionBtn').onclick = () => {
-                closeConfirmModal();
-                onConfirm();
-            };
-        }
-
-        window.closeConfirmModal = function() {
-            document.getElementById('confirmModal').classList.add('hidden');
+        window.triggerImportBackup = function() {
+            document.getElementById('importBackupInput').click();
         };
 
-        window.showToast = function(message) {
-            const container = document.getElementById('toastContainer');
-            const toast = document.createElement('div');
-            toast.className = 'bg-slate-800 text-white text-xs font-medium px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2.5 transform transition-all duration-300 translate-y-2 opacity-0 pointer-events-auto';
-            toast.innerHTML = `
-                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
-                <span>${escapeHtml(message)}</span>
-            `;
-            container.appendChild(toast);
-            initIcons();
+        document.getElementById('importBackupInput').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            e.target.value = '';
+            if (!file) return;
 
-            requestAnimationFrame(() => {
-                toast.classList.remove('translate-y-2', 'opacity-0');
-            });
+            try {
+                const text = await readFileAsText(file);
+                const parsed = JSON.parse(text);
+                if (!parsed || !Array.isArray(parsed.items)) {
+                    showToast('Format file backup tidak valid.');
+                    return;
+                }
 
-            setTimeout(() => {
-                toast.classList.add('opacity-0', 'translate-y-2');
-                setTimeout(() => toast.remove(), 300);
-            }, 3200);
-        };
+                if (Array.isArray(parsed.files)) {
+                    for (const f of parsed.files) {
+                        await idbPut('files', f);
+                        localFileCache.set(f.id, { fileDataUrl: f.dataUrl });
+                    }
+                }
 
-        // --- Storage Indicator ---
-        function updateStorageUI() {
-            const totalBytes = items.reduce((acc, item) => acc + (item.sizeBytes || 0), 0);
-            const maxBytes = 1024 * 1024 * 1024 * 1024; // 1 TB (1024 GB)
-            const percent = Math.min(100, Math.max(1, (totalBytes / maxBytes) * 100));
+                for (const it of parsed.items) {
+                    await saveItemToStorage(it);
+                    const existingIdx = items.findIndex(x => x.id === it.id);
+                    if (existingIdx >= 0) items[existingIdx] = it;
+                    else items.push(it);
+                }
 
-            const bar = document.getElementById('storageProgressBar');
-            const text = document.getElementById('storageText');
-            if (bar) bar.style.width = `${percent.toFixed(2)}%`;
-            if (text) text.textContent = `Terpakai ${formatBytes(totalBytes)} dari 1 TB`;
-        }
-
-        // --- View Mode Toggle ---
-        window.setViewMode = function(mode) {
-            viewMode = mode;
-            const gridBtn = document.getElementById('viewGridBtn');
-            const listBtn = document.getElementById('viewListBtn');
-
-            if (mode === 'grid') {
-                gridBtn.className = 'p-1.5 rounded-lg bg-white text-blue-600 shadow-sm transition';
-                listBtn.className = 'p-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition';
-            } else {
-                listBtn.className = 'p-1.5 rounded-lg bg-white text-blue-600 shadow-sm transition';
-                gridBtn.className = 'p-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition';
+                renderContent();
+                showToast(`Berhasil memulihkan ${parsed.items.length} item!`);
+            } catch (err) {
+                console.error('Import error:', err);
+                showToast('Gagal membaca file backup.');
             }
-            renderContent();
-        };
+        });
 
-        // --- Helpers Dropdown & Mobile Sidebar ---
+        // --- Event Listener UI, Pencarian, Sidebar Mobile & Drag-and-Drop ---
         function closeNewDropdown() {
             document.getElementById('newDropdown').classList.add('hidden');
         }
 
-        function hideContextMenu() {
-            document.getElementById('itemContextMenu').classList.add('hidden');
-        }
-
         function closeMobileSidebar() {
-            document.getElementById('sidebar').classList.add('-translate-x-full');
-            document.getElementById('sidebarBackdrop').classList.add('hidden');
+            const sidebar = document.getElementById('sidebar');
+            const backdrop = document.getElementById('sidebarBackdrop');
+            sidebar.classList.add('-translate-x-full');
+            backdrop.classList.add('hidden');
         }
 
-        function escapeHtml(str) {
-            if (!str) return '';
-            return str.replace(/[&<>"']/g, m => ({
-                '&': '&amp;',
-                '<': '&lt;',
-                '>': '&gt;',
-                '"': '&quot;',
-                "'": '&#39;'
-            })[m]);
-        }
-
-        // --- Event Listeners Global ---
         document.getElementById('newBtn').addEventListener('click', (e) => {
             e.stopPropagation();
             document.getElementById('newDropdown').classList.toggle('hidden');
             document.getElementById('profilePopover').classList.add('hidden');
-            hideContextMenu();
         });
 
         document.getElementById('profileBtn').addEventListener('click', (e) => {
             e.stopPropagation();
             document.getElementById('profilePopover').classList.toggle('hidden');
             closeNewDropdown();
-            hideContextMenu();
         });
 
         document.getElementById('mobileMenuBtn').addEventListener('click', () => {
-            document.getElementById('sidebar').classList.remove('-translate-x-full');
-            document.getElementById('sidebarBackdrop').classList.remove('hidden');
+            const sidebar = document.getElementById('sidebar');
+            const backdrop = document.getElementById('sidebarBackdrop');
+            sidebar.classList.remove('-translate-x-full');
+            backdrop.classList.remove('hidden');
         });
 
         document.getElementById('sidebarBackdrop').addEventListener('click', closeMobileSidebar);
 
-        document.addEventListener('click', () => {
-            closeNewDropdown();
-            document.getElementById('profilePopover').classList.add('hidden');
-            hideContextMenu();
+        document.getElementById('fileUploadInput').addEventListener('change', (e) => {
+            processUploadedFiles(e.target.files);
+            e.target.value = '';
         });
 
-        // Search Real-time
         const searchInput = document.getElementById('searchInput');
         const clearSearchBtn = document.getElementById('clearSearchBtn');
 
         searchInput.addEventListener('input', (e) => {
             searchQuery = e.target.value;
-            if (searchQuery.length > 0) {
+            if (searchQuery.trim() !== '') {
                 clearSearchBtn.classList.remove('hidden');
             } else {
                 clearSearchBtn.classList.add('hidden');
@@ -1639,19 +1718,25 @@
         });
 
         clearSearchBtn.addEventListener('click', () => {
-            searchInput.value = '';
             searchQuery = '';
+            searchInput.value = '';
             clearSearchBtn.classList.add('hidden');
             renderContent();
         });
 
-        // Input File Upload Change
-        document.getElementById('fileUploadInput').addEventListener('change', (e) => {
-            processUploadedFiles(e.target.files);
-            e.target.value = '';
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#newBtn') && !e.target.closest('#newDropdown')) {
+                closeNewDropdown();
+            }
+            if (!e.target.closest('#profileBtn') && !e.target.closest('#profilePopover')) {
+                document.getElementById('profilePopover').classList.add('hidden');
+            }
+            if (!e.target.closest('#itemContextMenu')) {
+                hideContextMenu();
+            }
         });
 
-        // Drag & Drop pada Workspace
+        // Drag & Drop ke Workspace
         const workspace = document.getElementById('workspaceArea');
         const dropOverlay = document.getElementById('dropOverlay');
         let dragCounter = 0;
@@ -1679,13 +1764,13 @@
             e.preventDefault();
             dragCounter = 0;
             dropOverlay.classList.add('hidden');
-            if (e.dataTransfer && e.dataTransfer.files.length > 0) {
+            if (e.dataTransfer && e.dataTransfer.files) {
                 processUploadedFiles(e.dataTransfer.files);
             }
         });
 
-        // Jalankan render awal dan aktifkan sinkronisasi cloud
-        renderContent();
+        // Mulai aplikasi
+        initIcons();
         initCloudSync();
     </script>
 </body>
