@@ -322,7 +322,8 @@
                         <p id="previewMeta" class="text-xs text-slate-500">Ukuran • Tanggal</p>
                     </div>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 shrink-0">
+                    <span id="previewCounter" class="hidden sm:inline-block px-2.5 py-1 text-xs font-medium text-slate-600 bg-slate-200/70 rounded-lg">1 / 1</span>
                     <button id="previewDownloadBtn" class="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl flex items-center gap-1.5 transition cursor-pointer">
                         <i data-lucide="download" class="w-3.5 h-3.5"></i>
                         <span>Unduh</span>
@@ -332,9 +333,17 @@
                     </button>
                 </div>
             </div>
-            <!-- Isi Preview -->
-            <div id="previewBody" class="flex-1 overflow-auto p-6 bg-slate-100/80 flex items-center justify-center min-h-[300px]">
-                <!-- Diisi secara dinamis -->
+            <!-- Isi Preview + Tombol Geser Kiri/Kanan -->
+            <div id="previewContainer" class="relative flex-1 overflow-hidden bg-slate-100/80 flex items-center justify-center min-h-[300px]">
+                <button id="previewPrevBtn" onclick="navigatePreview(-1)" title="File Sebelumnya (Panah Kiri)" class="hidden absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/90 hover:bg-white text-slate-800 shadow-lg border border-slate-200/80 flex items-center justify-center transition hover:scale-105 active:scale-95 cursor-pointer">
+                    <i data-lucide="chevron-left" class="w-5 h-5 sm:w-6 sm:h-6"></i>
+                </button>
+                <div id="previewBody" class="w-full h-full overflow-auto p-6 flex items-center justify-center">
+                    <!-- Diisi secara dinamis -->
+                </div>
+                <button id="previewNextBtn" onclick="navigatePreview(1)" title="File Berikutnya (Panah Kanan)" class="hidden absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/90 hover:bg-white text-slate-800 shadow-lg border border-slate-200/80 flex items-center justify-center transition hover:scale-105 active:scale-95 cursor-pointer">
+                    <i data-lucide="chevron-right" class="w-5 h-5 sm:w-6 sm:h-6"></i>
+                </button>
             </div>
         </div>
     </div>
@@ -546,6 +555,8 @@
         let viewMode = 'grid';
         let searchQuery = '';
         let activeContextItemId = null;
+        let currentVisibleFiles = [];
+        let currentPreviewFileId = null;
 
         // --- Helper Keamanan & Format ---
         function escapeHtml(str) {
@@ -1185,6 +1196,7 @@
 
             const folders = filtered.filter(i => i.type === 'folder');
             const files = filtered.filter(i => i.type !== 'folder');
+            currentVisibleFiles = files;
             const scrollArea = document.getElementById('contentScrollArea');
 
             if (folders.length === 0 && files.length === 0) {
@@ -1423,14 +1435,38 @@
         };
 
         // --- Pratinjau & Unduh File ---
+        window.navigatePreview = function(direction) {
+            if (!currentPreviewFileId || currentVisibleFiles.length <= 1) return;
+            const idx = currentVisibleFiles.findIndex(f => f.id === currentPreviewFileId);
+            if (idx === -1) return;
+            const nextIdx = (idx + direction + currentVisibleFiles.length) % currentVisibleFiles.length;
+            openPreview(currentVisibleFiles[nextIdx]);
+        };
+
         window.openPreview = async function(item) {
             hideContextMenu();
+            currentPreviewFileId = item.id;
             const modal = document.getElementById('previewModal');
             const titleEl = document.getElementById('previewTitle');
             const metaEl = document.getElementById('previewMeta');
             const iconBox = document.getElementById('previewHeaderIcon');
             const bodyEl = document.getElementById('previewBody');
             const downloadBtn = document.getElementById('previewDownloadBtn');
+            const prevBtn = document.getElementById('previewPrevBtn');
+            const nextBtn = document.getElementById('previewNextBtn');
+            const counterEl = document.getElementById('previewCounter');
+
+            const fileIdx = currentVisibleFiles.findIndex(f => f.id === item.id);
+            if (currentVisibleFiles.length > 1 && fileIdx !== -1) {
+                prevBtn.classList.remove('hidden');
+                nextBtn.classList.remove('hidden');
+                counterEl.textContent = `${fileIdx + 1} / ${currentVisibleFiles.length}`;
+                counterEl.classList.remove('hidden');
+            } else {
+                prevBtn.classList.add('hidden');
+                nextBtn.classList.add('hidden');
+                counterEl.classList.add('hidden');
+            }
 
             const style = getTypeStyle(item.type);
             titleEl.textContent = item.name;
@@ -1495,7 +1531,47 @@
             const bodyEl = document.getElementById('previewBody');
             modal.classList.add('hidden');
             bodyEl.innerHTML = '';
+            currentPreviewFileId = null;
         };
+
+        // Navigasi Keyboard (Panah Kiri/Kanan & Escape) saat Pratinjau Terbuka
+        document.addEventListener('keydown', (e) => {
+            const previewModalEl = document.getElementById('previewModal');
+            if (previewModalEl && !previewModalEl.classList.contains('hidden')) {
+                if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    navigatePreview(-1);
+                } else if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    navigatePreview(1);
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    closePreviewModal();
+                }
+            }
+        });
+
+        // Gestur Geser (Swipe) untuk HP / Layar Sentuh di Pratinjau
+        let touchStartX = 0;
+        let touchStartY = 0;
+        const previewContainerEl = document.getElementById('previewContainer');
+        if (previewContainerEl) {
+            previewContainerEl.addEventListener('touchstart', (e) => {
+                if (e.changedTouches && e.changedTouches.length > 0) {
+                    touchStartX = e.changedTouches[0].clientX;
+                    touchStartY = e.changedTouches[0].clientY;
+                }
+            }, { passive: true });
+
+            previewContainerEl.addEventListener('touchend', (e) => {
+                if (!e.changedTouches || e.changedTouches.length === 0) return;
+                const deltaX = e.changedTouches[0].clientX - touchStartX;
+                const deltaY = e.changedTouches[0].clientY - touchStartY;
+                if (Math.abs(deltaX) > 50 && Math.abs(deltaX) > Math.abs(deltaY)) {
+                    navigatePreview(deltaX < 0 ? 1 : -1);
+                }
+            }, { passive: true });
+        }
 
         window.downloadItem = async function(id) {
             hideContextMenu();
