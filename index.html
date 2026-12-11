@@ -420,6 +420,29 @@
     <!-- Toast Notifikasi -->
     <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
+    <!-- Panel Notifikasi & Ikon Progres Unggah -->
+    <div id="uploadProgressPanel" class="hidden fixed bottom-5 left-5 sm:left-auto sm:right-5 z-50 w-[calc(100%-2.5rem)] sm:w-88 bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden transition-all duration-300">
+        <div class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+                <div id="uploadHeaderSpinner" class="w-6 h-6 rounded-lg bg-blue-500/20 text-blue-400 flex items-center justify-center">
+                    <i data-lucide="upload-cloud" class="w-4 h-4 animate-bounce"></i>
+                </div>
+                <span id="uploadPanelTitle" class="text-xs font-semibold">Mengunggah file...</span>
+            </div>
+            <div class="flex items-center gap-1">
+                <button onclick="toggleUploadPanelMinimize()" title="Perkecil / Perbesar" class="p-1 text-slate-400 hover:text-white rounded-lg transition">
+                    <i id="uploadMinimizeIcon" data-lucide="chevron-down" class="w-4 h-4"></i>
+                </button>
+                <button onclick="closeUploadPanel()" title="Tutup" class="p-1 text-slate-400 hover:text-white rounded-lg transition">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </div>
+        <div id="uploadTaskList" class="max-h-56 overflow-y-auto divide-y divide-slate-100 bg-white">
+            <!-- Daftar file yang sedang diunggah -->
+        </div>
+    </div>
+
     <script type="module">
         import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
@@ -1879,14 +1902,108 @@
             document.getElementById('fileUploadInput').click();
         };
 
+        // --- Panel Notifikasi & Progres Unggah ---
+        let isUploadPanelMinimized = false;
+
+        window.toggleUploadPanelMinimize = function() {
+            isUploadPanelMinimized = !isUploadPanelMinimized;
+            const listEl = document.getElementById('uploadTaskList');
+            const iconEl = document.getElementById('uploadMinimizeIcon');
+            if (isUploadPanelMinimized) {
+                listEl.classList.add('hidden');
+                iconEl.setAttribute('data-lucide', 'chevron-up');
+            } else {
+                listEl.classList.remove('hidden');
+                iconEl.setAttribute('data-lucide', 'chevron-down');
+            }
+            initIcons();
+        };
+
+        window.closeUploadPanel = function() {
+            document.getElementById('uploadProgressPanel').classList.add('hidden');
+            document.getElementById('uploadTaskList').innerHTML = '';
+        };
+
+        function createUploadTaskUI(taskId, fileName, fileSize, fileType) {
+            const panel = document.getElementById('uploadProgressPanel');
+            const listEl = document.getElementById('uploadTaskList');
+            const headerSpinner = document.getElementById('uploadHeaderSpinner');
+            const titleEl = document.getElementById('uploadPanelTitle');
+
+            isUploadPanelMinimized = false;
+            listEl.classList.remove('hidden');
+            panel.classList.remove('hidden');
+            titleEl.textContent = 'Sedang mengunggah...';
+            headerSpinner.className = 'w-6 h-6 rounded-lg bg-blue-500/20 text-blue-400 flex items-center justify-center';
+            headerSpinner.innerHTML = `<i data-lucide="upload-cloud" class="w-4 h-4 animate-bounce"></i>`;
+
+            const style = getTypeStyle(fileType);
+            const row = document.createElement('div');
+            row.id = `upload-task-${taskId}`;
+            row.className = 'p-3 flex items-center gap-3';
+            row.innerHTML = `
+                <div class="w-8 h-8 rounded-xl ${style.bg} ${style.text} flex items-center justify-center shrink-0">
+                    <i data-lucide="${style.icon}" class="w-4 h-4"></i>
+                </div>
+                <div class="flex-1 min-w-0">
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                        <p class="text-xs font-medium text-slate-800 truncate">${escapeHtml(fileName)}</p>
+                        <span id="upload-pct-${taskId}" class="text-[11px] font-semibold text-blue-600 shrink-0">10%</span>
+                    </div>
+                    <div class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                        <div id="upload-bar-${taskId}" class="bg-blue-600 h-1.5 rounded-full transition-all duration-300" style="width: 10%"></div>
+                    </div>
+                    <p id="upload-status-${taskId}" class="text-[10px] text-slate-400 mt-1">${formatBytes(fileSize)} • Membaca file...</p>
+                </div>
+                <div id="upload-icon-${taskId}" class="shrink-0 text-blue-600">
+                    <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
+                </div>
+            `;
+            listEl.prepend(row);
+            initIcons();
+        }
+
+        function updateUploadTaskUI(taskId, percent, statusText, isDone = false, isError = false) {
+            const pctEl = document.getElementById(`upload-pct-${taskId}`);
+            const barEl = document.getElementById(`upload-bar-${taskId}`);
+            const statusEl = document.getElementById(`upload-status-${taskId}`);
+            const iconEl = document.getElementById(`upload-icon-${taskId}`);
+
+            if (pctEl) pctEl.textContent = isError ? 'Gagal' : `${Math.round(percent)}%`;
+            if (barEl) {
+                barEl.style.width = `${percent}%`;
+                if (isDone) barEl.className = 'bg-emerald-500 h-1.5 rounded-full transition-all duration-300';
+                if (isError) barEl.className = 'bg-red-500 h-1.5 rounded-full transition-all duration-300';
+            }
+            if (statusEl && statusText) statusEl.textContent = statusText;
+            if (iconEl) {
+                if (isDone) {
+                    iconEl.className = 'shrink-0 text-emerald-500';
+                    iconEl.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4"></i>`;
+                    if (pctEl) pctEl.className = 'text-[11px] font-semibold text-emerald-600 shrink-0';
+                } else if (isError) {
+                    iconEl.className = 'shrink-0 text-red-500';
+                    iconEl.innerHTML = `<i data-lucide="alert-circle" class="w-4 h-4"></i>`;
+                }
+                initIcons();
+            }
+        }
+
         async function processUploadedFiles(fileList) {
             if (!fileList || fileList.length === 0) return;
 
-            for (const file of Array.from(fileList)) {
-                showToast(`Mengunggah "${file.name}"...`);
+            const filesArray = Array.from(fileList);
+            let completedCount = 0;
+
+            for (const file of filesArray) {
                 const type = detectFileType(file);
                 const newId = 'file_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+                createUploadTaskUI(newId, file.name, file.size, type);
+
+                updateUploadTaskUI(newId, 25, `${formatBytes(file.size)} • Memproses & membuat pratinjau...`);
                 const previewData = await readFileForCloudSync(file, type);
+
+                updateUploadTaskUI(newId, 55, `${formatBytes(file.size)} • Menyimpan ke perangkat...`);
 
                 // Simpan data lengkap ke cache sesi & IndexedDB permanen
                 const fullDataUrl = previewData.isChunked
@@ -1927,9 +2044,10 @@
                         if (previewData.isChunked && previewData.chunks.length > 0) {
                             const chunksCol = collection(db, 'artifacts', appId, 'public', 'data', 'cloudbox_chunks');
                             const BATCH_SIZE = 10;
-                            for (let i = 0; i < previewData.chunks.length; i += BATCH_SIZE) {
+                            const totalChunks = previewData.chunks.length;
+                            for (let i = 0; i < totalChunks; i += BATCH_SIZE) {
                                 const batchPromises = [];
-                                for (let idx = i; idx < Math.min(i + BATCH_SIZE, previewData.chunks.length); idx++) {
+                                for (let idx = i; idx < Math.min(i + BATCH_SIZE, totalChunks); idx++) {
                                     batchPromises.push(
                                         setDoc(doc(chunksCol, `${newId}_chunk_${idx}`), {
                                             fileId: newId,
@@ -1939,7 +2057,11 @@
                                     );
                                 }
                                 await Promise.all(batchPromises);
+                                const syncPct = 60 + Math.round(((i + BATCH_SIZE) / totalChunks) * 35);
+                                updateUploadTaskUI(newId, Math.min(95, syncPct), `${formatBytes(file.size)} • Menyinkronkan ke Cloud...`);
                             }
+                        } else {
+                            updateUploadTaskUI(newId, 85, `${formatBytes(file.size)} • Menyinkronkan ke Cloud...`);
                         }
                         await setDoc(doc(itemsCollectionRef, newId), newItem);
                     } catch (err) {
@@ -1947,7 +2069,17 @@
                     }
                 }
 
-                showToast(`"${file.name}" berhasil diunggah!`);
+                completedCount++;
+                updateUploadTaskUI(newId, 100, `${formatBytes(file.size)} • Selesai diunggah`, true);
+            }
+
+            const titleEl = document.getElementById('uploadPanelTitle');
+            const headerSpinner = document.getElementById('uploadHeaderSpinner');
+            if (titleEl) titleEl.textContent = `${completedCount} file selesai diunggah`;
+            if (headerSpinner) {
+                headerSpinner.className = 'w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center';
+                headerSpinner.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4"></i>`;
+                initIcons();
             }
         }
 
